@@ -1,0 +1,173 @@
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useRegisterSW } from 'virtual:pwa-register/react'
+import type { LocalStore, Summary } from './local.ts'
+import { NoteSession } from './session.ts'
+import { Syncer, type SyncState } from './sync.ts'
+
+const NoteView = lazy(() => import('./NoteView.tsx'))
+const InkView = lazy(() => import('./InkView.tsx'))
+
+const readHash = () => location.hash.replace(/^#\/?/, '')
+export const go = (path: string) => { location.hash = `/${path}` }
+
+export const when = (iso: string) => {
+  const d = new Date(iso)
+  const today = new Date()
+  const sameDay = d.toDateString() === today.toDateString()
+  return d.toLocaleString('fr', sameDay ? { hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'short', ...(d.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }) })
+}
+
+export function App({ store, savedToken }: { store: LocalStore; savedToken: string | null }) {
+  const [token, setToken] = useState(savedToken)
+  if (!token) return <Gate onToken={async (t) => { await store.setMeta('token', t); setToken(t) }} />
+  return <Workspace store={store} token={token} onSignOut={async () => { await store.setMeta('token', null); setToken(null) }} />
+}
+
+function Gate({ onToken }: { onToken: (token: string) => Promise<void> }) {
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    const token = String(new FormData(e.currentTarget).get('token')).trim()
+    setBusy(true)
+    setError('')
+    try {
+      const r = await fetch('/api/me', { headers: { authorization: `Bearer ${token}` } })
+      if (r.ok) return await onToken(token)
+      setError(r.status === 401 ? "Cette clé n'est pas reconnue par le serveur." : `Le serveur a répondu une erreur (${r.status}).`)
+    } catch {
+      setError('Serveur injoignable. Vérifiez la connexion, puis réessayez.')
+    }
+    setBusy(false)
+  }
+  return (
+    <main className="gate">
+      <h1>Seedmancer</h1>
+      <p>Entrez la clé affichée dans les journaux du serveur à son premier démarrage.</p>
+      <form onSubmit={submit}>
+        <label htmlFor="token">Clé d'accès</label>
+        <input id="token" name="token" type="password" autoComplete="current-password" required />
+        {error && <p role="alert">{error}</p>}
+        <button className="primary" disabled={busy}>Ouvrir mes notes</button>
+      </form>
+    </main>
+  )
+}
+
+function Workspace({ store, token, onSignOut }: { store: LocalStore; token: string; onSignOut: () => void }) {
+  const [path, setPath] = useState(readHash)
+  const [notes, setNotes] = useState<Summary[] | null>(null)
+  const [pending, setPending] = useState({ waiting: 0, rejected: 0 })
+  const [sync, setSync] = useState<SyncState>('idle')
+  const [failure, setFailure] = useState('')
+  const [query, setQuery] = useState('')
+  const tokenRef = useRef(token)
+  tokenRef.current = token
+  const { needRefresh: [stale], updateServiceWorker } = useRegisterSW()
+
+  const reload = useCallback(async () => {
+    const [list, count] = await Promise.all([store.list(), store.unsynced()])
+    setNotes(list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)))
+    setPending(count)
+  }, [store])
+
+  useEffect(() => {
+    const onHash = () => setPath(readHash())
+    addEventListener('hashchange', onHash)
+    NoteSession.onFailure = (err) => setFailure(`Ce changement n'a pas pu être enregistré sur l'appareil. Copiez votre texte avant de fermer. (${String(err)})`)
+    const guard = (e: BeforeUnloadEvent) => { if (NoteSession.writing > 0) e.preventDefault() }
+    addEventListener('beforeunload', guard)
+    return () => {
+      removeEventListener('hashchange', onHash)
+      removeEventListener('beforeunload', guard)
+    }
+  }, [])
+
+  useEffect(() => {
+    const syncer = new Syncer(store, () => tokenRef.current, (s) => { setSync(s); void reload() })
+    const unsubscribe = store.subscribe((_ids, from) => {
+      void reload()
+      if (from === 'here') syncer.soon()
+    })
+    void reload()
+    const stop = syncer.start()
+    return () => { stop(); unsubscribe() }
+  }, [store, reload])
+
+  const inTrash = path === 'corbeille'
+  const noteId = path.startsWith('n/') ? path.slice(2) : null
+  const shown = useMemo(() => {
+    const words = fold(query).split(/\s+/).filter(Boolean)
+    return (notes ?? []).filter((n) => n.trashed === inTrash && words.every((w) => fold(`${n.title} ${n.excerpt}`).includes(w)))
+  }, [notes, inTrash, query])
+  const current = notes?.find((n) => n.id === noteId)
+
+  if (path === 'encre') {
+    return (
+      <div className="ink-route">
+        <a className="back" href="#/">Retour aux notes</a>
+        <Suspense><InkView /></Suspense>
+      </div>
+    )
+  }
+
+  return (
+    <div className="app" data-open={noteId ? 'note' : 'list'}>
+      <nav aria-label="Notes">
+        <header>
+          <h1><a href="#/">Seedmancer</a></h1>
+          <button className="primary" onClick={async () => go(`n/${await store.create()}`)}>Nouvelle note</button>
+        </header>
+        <input id="filter" type="search" placeholder="Filtrer" aria-label="Filtrer les notes" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <ul>
+          {shown.map((n) => (
+            <li key={n.id}>
+              <a href={`#/n/${n.id}`} aria-current={n.id === noteId ? 'page' : undefined}>
+                <strong>{n.title || 'Sans titre'}</strong>
+                <span>{n.excerpt || 'Note vide'}</span>
+                <time dateTime={n.updatedAt}>{when(n.updatedAt)}</time>
+              </a>
+            </li>
+          ))}
+        </ul>
+        {notes && shown.length === 0 && <p className="empty">{query ? 'Aucune note ne correspond.' : inTrash ? 'La corbeille est vide.' : 'Aucune note pour le moment.'}</p>}
+        <footer>
+          <SyncStatus state={sync} pending={pending} onSignOut={onSignOut} />
+          <div className="links">
+            <a href={inTrash ? '#/' : '#/corbeille'}>{inTrash ? 'Retour aux notes' : 'Corbeille'}</a>
+            <a href="#/encre">Essai du stylet</a>
+          </div>
+        </footer>
+      </nav>
+      <main>
+        {stale && <p className="banner">Une nouvelle version est prête. <button onClick={() => void updateServiceWorker(true)}>Mettre à jour</button></p>}
+        {failure && <p className="banner alert" role="alert">{failure}</p>}
+        {noteId && current ? (
+          <Suspense><NoteView key={noteId} store={store} note={current} /></Suspense>
+        ) : (
+          notes && <div className="welcome">{noteId ? <p>Cette note n'existe plus sur cet appareil.</p> : <p>Choisissez une note, ou commencez-en une.</p>}</div>
+        )}
+      </main>
+    </div>
+  )
+}
+
+const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+
+function SyncStatus({ state, pending, onSignOut }: { state: SyncState; pending: { waiting: number; rejected: number }; onSignOut: () => void }) {
+  const { waiting, rejected } = pending
+  const count = `${waiting} changement${waiting > 1 ? 's' : ''} à envoyer`
+  const text =
+    state === 'unauthorized' ? "Clé refusée par le serveur. Vos notes restent sur l'appareil."
+    : state === 'offline' ? (waiting ? `Hors ligne. ${count}` : 'Hors ligne. Tout est déjà sur le serveur')
+    : state === 'error' ? `Erreur de synchro. ${waiting ? count : 'Nouvel essai en cours'}`
+    : waiting ? count
+    : 'Synchronisé'
+  return (
+    <p className="status" role="status" data-state={state === 'unauthorized' || state === 'error' || rejected ? 'bad' : waiting || state === 'offline' ? 'waiting' : 'ok'}>
+      {text}
+      {rejected > 0 && ` · ${rejected} refusé${rejected > 1 ? 's' : ''} par le serveur, gardé${rejected > 1 ? 's' : ''} ici`}
+      {state === 'unauthorized' && <button onClick={onSignOut}>Changer la clé</button>}
+    </p>
+  )
+}

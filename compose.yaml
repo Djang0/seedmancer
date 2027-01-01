@@ -1,0 +1,17 @@
+services:
+  seedmancer:
+    build: .
+    restart: unless-stopped
+    environment:
+      SEEDMANCER_USER: ${SEEDMANCER_USER:-Moi}
+    volumes:
+      - seedmancer-data:/data
+    ports:
+      # Local seulement : Tailscale se charge de l'accès et du HTTPS (voir README).
+      - "127.0.0.1:8787:8787"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+volumes:
+  seedmancer-data:

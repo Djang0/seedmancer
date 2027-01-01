@@ -1,0 +1,37 @@
+{
+  "name": "@seedmancer/web",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@fontsource-variable/instrument-sans": "^6.0.1",
+    "@seedmancer/core": "workspace:*",
+    "@seedmancer/ink": "workspace:*",
+    "@tiptap/core": "^3.35.4",
+    "@tiptap/extension-collaboration": "^3.35.4",
+    "@tiptap/extensions": "^3.35.4",
+    "@tiptap/pm": "^3.35.4",
+    "@tiptap/react": "^3.35.4",
+    "@tiptap/starter-kit": "^3.35.4",
+    "@tiptap/y-tiptap": "^3.3.3",
+    "idb": "^8.0.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "workbox-window": "^7.4.1",
+    "yjs": "^13.6.33"
+  },
+  "devDependencies": {
+    "@seedmancer/server": "workspace:*",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "vite": "^8.4.6",
+    "vite-plugin-pwa": "^2.0.0"
+  }
+}

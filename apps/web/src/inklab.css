@@ -1,0 +1,23 @@
+.lab { position: relative; display: flex; flex-direction: column; height: 100%; background: #0e3b32; color: #f4f7f4; font: 500 15px/1.35 'Instrument Sans Variable', 'Instrument Sans', system-ui, sans-serif; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.lab-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 12px; }
+.lab-set { display: flex; gap: 2px; margin: 0; padding: 0; border: 0; }
+.lab button { min-width: 44px; height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; cursor: pointer; touch-action: manipulation; }
+.lab button:hover { background: #ffffff14; }
+.lab button[aria-pressed='true'] { background: #f4f7f4; color: #0e3b32; }
+.lab button:disabled { opacity: 0.4; cursor: default; }
+.lab button:focus-visible { outline: 3px solid #ff6f8f; outline-offset: 1px; }
+.lab .dot { display: grid; place-items: center; min-width: 40px; padding: 0; }
+.lab .dot i { display: block; border-radius: 50%; background: currentColor; }
+.lab .swatch i { width: 24px; height: 24px; background: var(--c); box-shadow: 0 0 0 2px #f4f7f4; }
+.lab .swatch[aria-pressed='true'] { background: #ffffff2e; }
+.lab-page { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; }
+.lab-panel { position: absolute; right: 12px; bottom: 12px; width: min(330px, calc(100% - 24px)); padding: 14px 16px; border-radius: 14px; color-scheme: light; background: #fff; color: #14211d; box-shadow: 0 10px 34px #0006; }
+.lab-panel[hidden] { display: none; }
+.lab-panel dl { display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; margin: 0 0 10px; }
+.lab-panel dt { color: #4b5d56; }
+.lab-panel dd { margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; text-align: right; }
+.lab-panel label { display: flex; align-items: center; justify-content: space-between; min-height: 44px; border-top: 1px solid #dde5e0; cursor: pointer; }
+.lab-panel input { width: 22px; height: 22px; accent-color: #0e3b32; }
+.lab-panel p { margin: 8px 0; color: #4b5d56; font-size: 14px; }
+.lab-panel .lab-copy { width: 100%; background: #0e3b32; color: #fff; }
+.lab-panel .lab-copy:hover { background: #17594c; }

@@ -1,0 +1,104 @@
+import type { SyncRequest, SyncResponse } from '@seedmancer/core'
+import type { LocalStore } from './local.ts'
+
+export type SyncState = 'idle' | 'syncing' | 'offline' | 'unauthorized' | 'error'
+export type Send = (path: string, init: RequestInit) => Promise<Response>
+
+/** Un échange complet : envoie tout, reçoit tout. Peut être coupé et relancé à n'importe quel moment. */
+export async function exchange(store: LocalStore, token: string, send: Send = (p, i) => fetch(p, i)): Promise<SyncState> {
+  const deviceId = await store.deviceId()
+  let resets = 0
+  for (;;) {
+    const { cursor, changes, rest } = await store.outgoing()
+    const body: SyncRequest = { deviceId, cursor, changes }
+    let response: Response
+    let data: SyncResponse
+    try {
+      response = await send('/api/sync', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+      })
+      if (response.status === 401 || response.status === 403) return 'unauthorized'
+      if (!response.ok) return response.status >= 502 ? 'offline' : 'error'
+      data = (await response.json()) as SyncResponse
+    } catch {
+      return 'offline'
+    }
+    if (data.reset) {
+      if (++resets > 1) return 'error'
+      await store.startOver()
+      continue
+    }
+    await store.receive(data.results, data.changes, data.cursor)
+    if (!data.more && !rest) return 'idle'
+  }
+}
+
+export class Syncer {
+  state: SyncState = 'idle'
+  readonly #store: LocalStore
+  readonly #token: () => string | null
+  readonly #onState: (state: SyncState) => void
+  #running = false
+  #again = false
+  #timer: ReturnType<typeof setTimeout> | undefined
+  #stopped = false
+
+  constructor(store: LocalStore, token: () => string | null, onState: (state: SyncState) => void) {
+    this.#store = store
+    this.#token = token
+    this.#onState = onState
+  }
+
+  start(): () => void {
+    const now = () => this.soon(0)
+    const visible = () => document.visibilityState === 'visible' && now()
+    addEventListener('online', now)
+    // Aussi à la mise en arrière-plan : iOS laisse peu de temps avant de suspendre l'app.
+    document.addEventListener('visibilitychange', now)
+    const poll = setInterval(visible, 5000)
+    now()
+    return () => {
+      this.#stopped = true
+      clearTimeout(this.#timer)
+      clearInterval(poll)
+      removeEventListener('online', now)
+      document.removeEventListener('visibilitychange', now)
+    }
+  }
+
+  soon(delay = 1200) {
+    clearTimeout(this.#timer)
+    this.#timer = setTimeout(() => void this.#run(), delay)
+  }
+
+  async #run() {
+    if (this.#running) {
+      this.#again = true
+      return
+    }
+    const token = this.#token()
+    if (!token || this.#stopped) return
+    this.#running = true
+    try {
+      // Un seul onglet échange à la fois.
+      const go = () => exchange(this.#store, token)
+      this.#set(await (navigator.locks ? navigator.locks.request('seedmancer-sync', go) : go()))
+    } catch (err) {
+      console.error(err)
+      this.#set('error')
+    } finally {
+      this.#running = false
+      if (this.#again) {
+        this.#again = false
+        this.soon(0)
+      }
+    }
+  }
+
+  #set(state: SyncState) {
+    this.state = state
+    if (!this.#stopped) this.#onState(state)
+  }
+}

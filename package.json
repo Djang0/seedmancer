@@ -1,0 +1,26 @@
+{
+  "name": "seedmancer",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @seedmancer/server --filter @seedmancer/web dev",
+    "build": "pnpm --filter @seedmancer/web build && pnpm --filter @seedmancer/server build",
+    "start": "node --disable-warning=ExperimentalWarning apps/server/dist/main.js",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "fake-indexeddb": "^6.2.9",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,177 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test'
+
+const TOKEN = 'cle-de-test-sans-valeur-0123456789abcdef'
+const BASE = 'http://localhost:8799'
+
+async function signIn(page: Page) {
+  await page.goto(BASE)
+  await page.getByLabel("Clé d'accès").fill(TOKEN)
+  await page.getByRole('button', { name: 'Ouvrir mes notes' }).click()
+  await expect(page.getByRole('button', { name: 'Nouvelle note' })).toBeVisible()
+  // L'app doit être disponible hors ligne avant de couper le réseau.
+  await page.evaluate(() => navigator.serviceWorker.ready)
+}
+const body = (page: Page) => page.getByLabel('Texte de la note')
+const synced = (page: Page) => expect(page.getByRole('status')).toHaveText('Synchronisé', { timeout: 15_000 })
+const open = (page: Page, title: string) => page.getByRole('link', { name: new RegExp(title) }).click()
+
+async function browser(profile: string): Promise<{ context: BrowserContext; page: Page }> {
+  const context = await chromium.launchPersistentContext(profile, { ...test.info().project.use.launchOptions })
+  return { context, page: context.pages()[0] ?? (await context.newPage()) }
+}
+
+test("critère de l'étape 1 : deux appareils hors ligne, arrêt brutal, aucune perte", async () => {
+  const profiles = [0, 1].map(() => mkdtempSync(join(tmpdir(), 'seedmancer-profil-')))
+  const a = await browser(profiles[0]!)
+  let b = await browser(profiles[1]!)
+  await signIn(a.page)
+  await a.page.getByRole('button', { name: 'Nouvelle note' }).click()
+  await a.page.getByLabel('Titre', { exact: true }).fill('Carnet de vol')
+  await body(a.page).pressSequentially('Commun.')
+  await synced(a.page)
+  await signIn(b.page)
+  await open(b.page, 'Carnet de vol')
+  await expect(body(b.page)).toContainText('Commun.')
+
+  await a.context.setOffline(true)
+  await b.context.setOffline(true)
+  await body(a.page).press('End')
+  await body(a.page).pressSequentially(' Écrit sur A.')
+  await body(b.page).press('Home')
+  await body(b.page).pressSequentially('Écrit sur B. ')
+  // Une écriture sur l'appareil dure quelques millisecondes : on coupe juste après.
+  await b.page.waitForTimeout(100)
+
+  // Arrêt brutal du processus : ni fermeture propre, ni événement de sortie.
+  const cdp = await b.context.browser()?.newBrowserCDPSession().catch(() => null)
+  const killed = b.context.waitForEvent('close')
+  if (cdp) void cdp.send('Browser.crash' as 'Browser.close').catch(() => {})
+  else void (await b.context.newCDPSession(b.page)).send('Browser.crash' as 'Browser.close').catch(() => {})
+  await killed
+
+  b = await browser(profiles[1]!)
+  await b.context.setOffline(true)
+  await b.page.goto(BASE) // servi par le service worker
+  await open(b.page, 'Carnet de vol')
+  await expect(body(b.page)).toHaveText('Écrit sur B. Commun.')
+
+  await a.context.setOffline(false)
+  await b.context.setOffline(false)
+  const merged = 'Écrit sur B. Commun. Écrit sur A.'
+  await expect(body(a.page)).toHaveText(merged, { timeout: 20_000 })
+  await expect(body(b.page)).toHaveText(merged, { timeout: 20_000 })
+  await synced(a.page)
+  await synced(b.page)
+  await a.context.close()
+  await b.context.close()
+})
+
+test("revenir à une ancienne version garde la mise en forme et l'historique", async ({ page }) => {
+  await signIn(page)
+  await page.getByRole('button', { name: 'Nouvelle note' }).click()
+  await page.getByLabel('Titre', { exact: true }).fill('Recette')
+  await body(page).click()
+  await page.getByRole('button', { name: 'Gras' }).click()
+  await body(page).pressSequentially('Important')
+  await synced(page)
+  await page.getByRole('button', { name: 'Historique' }).click()
+  const versions = page.getByRole('complementary', { name: 'Historique' }).getByRole('listitem')
+  await expect(versions).toHaveCount(1)
+
+  // Les versions rapprochées sont réunies : on avance l'horloge de la page pour en créer une seconde.
+  await page.evaluate(() => { const real = Date; const shift = 3_600_000; globalThis.Date = class extends real { constructor(...a: []) { if (a.length) super(...a); else super(real.now() + shift) } static override now() { return real.now() + shift } } as DateConstructor })
+  await page.getByLabel('Titre', { exact: true }).fill('Abîmé')
+  await body(page).press('ControlOrMeta+a')
+  await body(page).press('Delete')
+  await synced(page)
+  await expect(versions).toHaveCount(2)
+  await versions.nth(1).getByRole('button').click()
+  await expect(page.locator('.sheet strong')).toHaveText('Important')
+  await page.getByRole('button', { name: 'Revenir à cette version' }).click()
+  await expect(body(page).locator('strong')).toHaveText('Important')
+  await expect(page.getByLabel('Titre', { exact: true })).toHaveValue('Recette')
+  await synced(page)
+  await expect(versions).toHaveCount(3)
+  await expect(versions.first()).toContainText('Retour à la version du')
+  await page.reload()
+  await expect(body(page).locator('strong')).toHaveText('Important')
+})
+
+test('corbeille, restauration et effacement définitif', async ({ page }) => {
+  await signIn(page)
+  await page.getByRole('button', { name: 'Nouvelle note' }).click()
+  await page.getByLabel('Titre', { exact: true }).fill('À jeter')
+  await page.getByRole('button', { name: 'Mettre à la corbeille' }).click()
+  await expect(page.getByRole('link', { name: /À jeter/ })).toHaveCount(0)
+  await page.getByRole('link', { name: 'Corbeille' }).click()
+  await open(page, 'À jeter')
+  await page.getByRole('button', { name: 'Effacer définitivement' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Effacer définitivement' }).click()
+  await expect(page.getByText('La corbeille est vide.')).toBeVisible()
+  await synced(page)
+})
+
+test('encre : le stylet écrit, la paume est ignorée, le doigt fait défiler, annuler fonctionne', async ({ page }) => {
+  await page.goto(`${BASE}/`)
+  await signIn(page)
+  await page.getByRole('link', { name: 'Essai du stylet' }).click()
+  const canvas = page.locator('.lab-page canvas').last()
+  await expect(canvas).toBeVisible()
+  const send = (type: string, pointerType: string, id: number, x: number, y: number, pressure = 0.5) =>
+    canvas.evaluate((node, a) => {
+      const r = node.getBoundingClientRect()
+      node.dispatchEvent(new PointerEvent(a.type, { bubbles: true, cancelable: true, pointerId: a.id, pointerType: a.pointerType, clientX: r.left + a.x, clientY: r.top + a.y, pressure: a.pressure, buttons: a.type === 'pointerup' ? 0 : 1 }))
+    }, { type, pointerType, id, x, y, pressure })
+  const differs = (x: string, y: string) => page.evaluate(async ([x, y]) => {
+    const pixels = await Promise.all([x!, y!].map(async (src) => {
+      const img = new Image()
+      img.src = src
+      await img.decode()
+      const c = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }).getContext('2d')!
+      c.drawImage(img, 0, 0)
+      return c.getImageData(0, 0, img.width, img.height).data
+    }))
+    let n = pixels[0]!.length === pixels[1]!.length ? 0 : 1e9
+    if (n === 0) for (let i = 0; i < pixels[0]!.length; i += 4) if (Math.abs(pixels[0]![i]! - pixels[1]![i]!) > 8) n++
+    return n
+  }, [x, y])
+  const picture = () => page.locator('.lab-page canvas').first().evaluate((c: HTMLCanvasElement) => new Promise<string>((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok(c.toDataURL())))))
+  const undo = page.getByRole('button', { name: 'Annuler' })
+
+  const empty = await picture()
+  await send('pointerdown', 'touch', 50, 300, 300) // la paume se pose juste avant la pointe
+  await send('pointerdown', 'pen', 1, 200, 120, 0.2)
+  for (let i = 1; i <= 20; i++) {
+    await send('pointermove', 'pen', 1, 200 + i * 10, 120 + Math.sin(i / 2) * 30, 0.2 + i / 30)
+    await send('pointermove', 'touch', 50, 300, 300 + i * 5)
+  }
+  const live = await picture()
+  await send('pointerup', 'pen', 1, 400, 120, 0)
+  await send('pointerup', 'touch', 50, 300, 400)
+  await expect(undo).toBeEnabled()
+  const written = await picture()
+  expect(await differs(live, empty)).toBeGreaterThan(300)
+
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Effacer tout' })).toBeEnabled()
+  expect(await differs(await picture(), written)).toBe(0)
+
+  await send('pointerdown', 'touch', 2, 200, 400)
+  await send('pointermove', 'touch', 2, 200, 380)
+  await send('pointermove', 'touch', 2, 200, 300)
+  await send('pointerup', 'touch', 2, 200, 300)
+  expect(await differs(await picture(), written)).toBeGreaterThan(300)
+
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Effacer tout' })).toBeEnabled()
+  await page.getByRole('button', { name: 'Gomme' }).click()
+  await send('pointerdown', 'pen', 3, 200, 120)
+  await send('pointerup', 'pen', 3, 200, 120)
+  const erased = await picture()
+  expect(await differs(erased, empty)).toBe(0)
+  await undo.click()
+  expect(await differs(await picture(), written)).toBe(0)
+})
