@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { START, TITLE, toBase64, type ClientChange, type SyncResponse } from '@seedmancer/core'
+import { SCHEMA, START, TITLE, toBase64, type ClientChange, type SyncResponse } from '@seedmancer/core'
 import { createApp } from '../src/app.ts'
 import { Store } from '../src/store.ts'
 
@@ -52,7 +52,7 @@ test('une purge exige la corbeille, efface le contenu du disque et empêche la n
   const secret = 'phrase-tres-secrete-a-effacer'
   store.push([create(id), edit(id, secret)], user, device)
   const encoded = Buffer.from(secret).toString('base64').slice(4, -6)
-  const onDisk = () => readdirSync(dir).some((f) => {
+  const onDisk = () => readdirSync(dir).filter((f) => f !== 'files').some((f) => {
     const raw = readFileSync(join(dir, f)).toString('latin1')
     return raw.includes(secret) || [0, 1, 2].some((o) => raw.includes(Buffer.from('x'.repeat(o) + secret).toString('base64').slice(4, -6)))
   })
@@ -81,7 +81,7 @@ test('le journal se lit par pages sans trou ni répétition', () => {
 
 test("l'API exige un jeton, et un jeton d'IA ne donne pas accès à la synchro", async () => {
   const app = createApp(store)
-  const call = (token?: string, body: unknown = { deviceId: device, cursor: START, changes: [] }) =>
+  const call = (token?: string, body: unknown = { schema: SCHEMA, deviceId: device, cursor: START, changes: [] }) =>
     app.request('/api/sync', {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
@@ -91,9 +91,12 @@ test("l'API exige un jeton, et un jeton d'IA ne donne pas accès à la synchro",
   expect((await call('sm_faux')).status).toBe(401)
   expect((await call(store.addToken({ kind: 'ai', name: 'Claude' }))).status).toBe(403)
   const token = store.addToken(user)
-  expect((await call(token, { nope: 1 })).status).toBe(400)
+  expect((await call(token, { schema: SCHEMA, nope: 1 })).status).toBe(400)
   expect((await call(token)).status).toBe(200)
 
-  const unknown = await call(token, { deviceId: device, cursor: { seq: 42, id: crypto.randomUUID() }, changes: [] })
+  // Une app plus ancienne effacerait les blocs qu'elle ne connaît pas : elle ne reçoit rien.
+  expect((await call(token, { deviceId: device, cursor: START, changes: [] })).status).toBe(426)
+
+  const unknown = await call(token, { schema: SCHEMA, deviceId: device, cursor: { seq: 42, id: crypto.randomUUID() }, changes: [] })
   expect((await unknown.json()) as SyncResponse).toEqual({ reset: true })
 })

@@ -2,7 +2,7 @@
 
 Notes, idées et base de connaissances, open source et auto-hébergeables.
 
-**État : étape 1 sur 6.** Le socle fonctionne, mais l'app n'est pas encore prête à recevoir vos seules copies de notes importantes. Gardez votre outil actuel jusqu'à la fin de l'étape 2.
+**État : étape 2 sur 6.** Le socle et l'import Trilium fonctionnent. Gardez Trilium et ses sauvegardes tant que vous n'avez pas vérifié vos notes importées.
 
 ## Ce qui marche
 
@@ -11,6 +11,8 @@ Notes, idées et base de connaissances, open source et auto-hébergeables.
 - Synchro entre appareils, avec fusion des modifications simultanées
 - Historique avec auteur, aperçu et retour en arrière
 - Corbeille et effacement définitif
+- Dossiers, étiquettes, images et fichiers joints
+- Import depuis Trilium, avec les anciennes versions
 - Banc d'essai du stylet (`#/encre`)
 
 ## Installer
@@ -38,6 +40,24 @@ docker run --rm -v seedmancer_seedmancer-data:/data -v "$PWD":/out node:22-slim 
 docker compose start
 ```
 
+## Importer depuis Trilium
+
+L'import lit une sauvegarde, jamais la base active. Trilium n'est pas modifié.
+
+1. Dans Trilium : Options, Sauvegarde, puis lancez une sauvegarde.
+2. Indiquez à Seedmancer le dossier `backup` de Trilium, puis redémarrez-le :
+
+   ```sh
+   echo 'TRILIUM_BACKUPS=/chemin/vers/trilium-data/backup' >> .env
+   docker compose up -d --build
+   ```
+
+3. Dans Seedmancer : Importer, Analyser, lisez le rapport, puis Importer.
+
+Relancer l'import ne crée pas de doublon. Une note modifiée dans Seedmancer n'est jamais écrasée. Le HTML d'origine reste joint à chaque note.
+
+Si le dossier apparaît vide, vérifiez que l'utilisateur 1000 a le droit de le lire.
+
 ## Développer
 
 Node 22.13 ou plus récent, et pnpm.
@@ -52,6 +72,7 @@ pnpm build && pnpm exec playwright install chromium && pnpm e2e
 | Dossier | Contenu |
 | --- | --- |
 | `packages/core` | Format du journal, partagé par l'app et le serveur |
+| `packages/editor` | Blocs qu'une note peut contenir |
 | `packages/ink` | Moteur d'encre, sans dépendance |
 | `apps/server` | Serveur Hono et SQLite |
 | `apps/web` | App React installable |

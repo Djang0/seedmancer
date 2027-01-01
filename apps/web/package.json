@@ -12,6 +12,7 @@
   "dependencies": {
     "@fontsource-variable/instrument-sans": "^6.0.1",
     "@seedmancer/core": "workspace:*",
+    "@seedmancer/editor": "workspace:*",
     "@seedmancer/ink": "workspace:*",
     "@tiptap/core": "^3.35.4",
     "@tiptap/extension-collaboration": "^3.35.4",

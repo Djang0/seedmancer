@@ -1,6 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction } from 'idb'
 import * as Y from 'yjs'
-import { START, fromBase64, plainText, replay, titleOf, toBase64, type Author, type Change, type ClientChange, type Cursor, type PushResult, type RejectReason } from '@seedmancer/core'
+import { START, fromBase64, plainText, replay, titleOf, toBase64, type Author, type Change, type ClientChange, type Cursor, type DocMeta, type PushResult, type RejectReason } from '@seedmancer/core'
 
 /**
  * Copie locale des notes.
@@ -21,6 +21,8 @@ export type Summary = {
   createdAt: string
   updatedAt: string
   trashed: boolean
+  /** Absent des notes enregistrées par la première version de l'app. */
+  meta?: DocMeta
 }
 type Draft = { docId: string; update: Uint8Array; at: string; reason?: string }
 type Outgoing = { change: ClientChange; docId: string; sent: boolean; rejected?: RejectReason }
@@ -299,7 +301,8 @@ async function history(tx: Tx, docId: string) {
 async function refresh(tx: Tx, docId: string) {
   const { changes, updates, lastAt } = await history(tx, docId)
   const created = changes.find((c) => c.kind === 'create')
-  const state = changes.findLast((c) => c.kind !== 'edit')?.kind
+  const state = changes.findLast((c) => c.kind !== 'edit' && c.kind !== 'meta')?.kind
+  const meta = Object.assign({}, ...changes.flatMap((c) => (c.kind === 'meta' ? [c.set] : []))) as DocMeta
   if (!created || created.kind !== 'create' || state === 'purge') {
     await tx.objectStore('docs').delete(docId)
     return
@@ -314,6 +317,7 @@ async function refresh(tx: Tx, docId: string) {
     createdAt: created.at,
     updatedAt: lastAt && lastAt > edited ? lastAt : edited,
     trashed: state === 'trash',
+    meta,
   })
   doc.destroy()
 }

@@ -1,6 +1,8 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { clientChange, isValidUpdate, type Author, type Change, type ClientChange, type Cursor, type PushResult, type RejectReason } from '@seedmancer/core'
+import { clientChange, isValidUpdate, type Author, type Change, type ClientChange, type Cursor, type DocMeta, type PushResult, type RejectReason } from '@seedmancer/core'
 
 /** Seule couche qui parle à la base : changer de moteur ne touche que ce fichier. */
 
@@ -26,6 +28,13 @@ const MIGRATIONS = [
      author TEXT NOT NULL,
      created_at TEXT NOT NULL
    ) STRICT;`,
+  // Fichiers déjà cités par une note. Un fichier n'est effacé du disque que si plus aucune note ne le cite.
+  `CREATE TABLE doc_files (
+     doc_id TEXT NOT NULL,
+     hash TEXT NOT NULL,
+     PRIMARY KEY (doc_id, hash)
+   ) STRICT, WITHOUT ROWID;
+   CREATE INDEX doc_files_hash ON doc_files (hash);`,
 ]
 
 const PAGE_ITEMS = 500
@@ -37,8 +46,11 @@ const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
 
 export class Store {
   readonly #db: DatabaseSync
+  readonly #files: string
 
   constructor(path: string) {
+    this.#files = join(dirname(path), 'files')
+    mkdirSync(this.#files, { recursive: true, mode: 0o700 })
     this.#db = new DatabaseSync(path)
     // FULL : un changement confirmé à l'appareil survit à une coupure de courant.
     // secure_delete : une note purgée est réellement effacée du fichier.
@@ -46,6 +58,7 @@ export class Store {
     const { user_version: from } = this.#db.prepare('PRAGMA user_version').get() as { user_version: number }
     if (from > MIGRATIONS.length) throw new Error('Cette base vient d\'une version plus récente de Seedmancer.')
     MIGRATIONS.slice(from).forEach((sql, i) => this.#tx(() => this.#db.exec(`${sql} PRAGMA user_version = ${from + i + 1};`)))
+    for (const { doc_id } of this.#db.prepare("SELECT DISTINCT doc_id FROM doc_files JOIN docs ON docs.id = doc_id WHERE state = 'purged'").all() as { doc_id: string }[]) this.#dropFiles(doc_id)
   }
 
   close() {
@@ -82,6 +95,42 @@ export class Store {
     return row ? (JSON.parse(row.author) as Author) : null
   }
 
+  /* Fichiers, rangés sous leur empreinte : un même contenu n'est gardé qu'une fois. */
+
+  filePath(hash: string): string | null {
+    const path = /^[0-9a-f]{64}$/.test(hash) ? join(this.#files, hash) : null
+    return path && existsSync(path) ? path : null
+  }
+
+  putFile(bytes: Uint8Array): string {
+    const hash = createHash('sha256').update(bytes).digest('hex')
+    if (this.filePath(hash)) return hash
+    const draft = join(this.#files, `${randomUUID()}.tmp`)
+    const fd = openSync(draft, 'wx', 0o600)
+    try {
+      for (let at = 0; at < bytes.length; ) at += writeSync(fd, bytes, at)
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
+    renameSync(draft, join(this.#files, hash))
+    return hash
+  }
+
+  /** Ce que le journal sait d'une note, ou null si elle n'existe pas. */
+  docInfo(docId: string): { state: 'active' | 'trashed' | 'purged'; updates: string[]; meta: DocMeta; onlyImported: boolean } | null {
+    const doc = this.#db.prepare('SELECT state FROM docs WHERE id = ?').get(docId) as { state: 'active' | 'trashed' | 'purged' } | undefined
+    if (!doc) return null
+    const rows = this.#db.prepare('SELECT body, author FROM changes WHERE doc_id = ? ORDER BY seq').all(docId) as { body: string; author: string }[]
+    const changes = rows.map((r) => JSON.parse(r.body) as ClientChange)
+    return {
+      state: doc.state,
+      updates: changes.flatMap((c) => (c.kind === 'edit' ? [c.update] : [])),
+      meta: Object.assign({}, ...changes.flatMap((c) => (c.kind === 'meta' ? [c.set] : []))) as DocMeta,
+      onlyImported: rows.every((r) => (JSON.parse(r.author) as Author).kind === 'import'),
+    }
+  }
+
   /* Journal */
 
   knows(cursor: Cursor): boolean {
@@ -91,19 +140,41 @@ export class Store {
   }
 
   push(changes: unknown[], author: Author, deviceId: string): PushResult[] {
-    let purged = false
+    const purged: string[] = []
     const results = this.#tx(() =>
       changes.map((raw): PushResult => {
         const parsed = clientChange.safeParse(raw)
         if (!parsed.success) return { id: String((raw as { id?: unknown } | null)?.id ?? ''), status: 'rejected', reason: 'invalid' }
         const result = this.#apply(parsed.data, author, deviceId)
-        if (result.status === 'accepted' && parsed.data.kind === 'purge') purged = true
+        if (result.status === 'accepted' && parsed.data.kind === 'purge') purged.push(parsed.data.docId)
         return result
       }),
     )
     // Le journal d'écriture (WAL) garderait sinon une copie du contenu purgé.
-    if (purged) this.#db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+    if (purged.length > 0) {
+      for (const docId of purged) this.#dropFiles(docId)
+      this.#db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+    }
     return results
+  }
+
+  /** Tout ou rien, pour les changements produits par le serveur lui-même. */
+  pushAll(changes: ClientChange[], author: Author, deviceId: string) {
+    this.#tx(() => {
+      for (const change of changes) {
+        const result = this.#apply(clientChange.parse(change), author, deviceId)
+        if (result.status === 'rejected') throw new Error(`Changement « ${change.kind} » refusé : ${result.reason}`)
+      }
+    })
+  }
+
+  /** Les fichiers d'abord, puis leur trace : une coupure entre les deux se rattrape au prochain démarrage. */
+  #dropFiles(docId: string) {
+    const only = this.#db
+      .prepare('SELECT hash FROM doc_files a WHERE doc_id = ? AND NOT EXISTS (SELECT 1 FROM doc_files b WHERE b.hash = a.hash AND b.doc_id <> a.doc_id)')
+      .all(docId) as { hash: string }[]
+    for (const { hash } of only) rmSync(join(this.#files, hash), { force: true })
+    this.#db.prepare('DELETE FROM doc_files WHERE doc_id = ?').run(docId)
   }
 
   #apply(change: ClientChange, author: Author, deviceId: string): PushResult {
@@ -117,6 +188,12 @@ export class Store {
       if (state) return reject('invalid')
     } else if (!state) return reject('unknown_doc')
     if (kind === 'edit' && !isValidUpdate(change.update)) return reject('invalid')
+    if (kind === 'meta') {
+      const files = change.set.files ?? []
+      if (files.some((f) => !this.filePath(f.hash))) return reject('invalid')
+      const add = this.#db.prepare('INSERT INTO doc_files (doc_id, hash) VALUES (?, ?) ON CONFLICT DO NOTHING')
+      for (const f of files) add.run(docId, f.hash)
+    }
     if (kind === 'purge') {
       if (state !== 'trashed') return reject('not_trashed')
       this.#db.prepare('DELETE FROM changes WHERE doc_id = ?').run(docId)
@@ -125,7 +202,7 @@ export class Store {
     this.#db
       .prepare('INSERT INTO changes (id, doc_id, kind, body, author, device_id, received_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(id, docId, kind, JSON.stringify(change), JSON.stringify(author), deviceId, new Date().toISOString())
-    const next = { create: 'active', restore: 'active', trash: 'trashed', purge: 'purged', edit: null }[kind]
+    const next = { create: 'active', restore: 'active', trash: 'trashed', purge: 'purged', edit: null, meta: null }[kind]
     if (next) this.#db.prepare('INSERT INTO docs (id, state) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET state = excluded.state').run(docId, next)
     return { id, status: 'accepted' }
   }

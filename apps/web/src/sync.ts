@@ -1,7 +1,7 @@
-import type { SyncRequest, SyncResponse } from '@seedmancer/core'
+import { SCHEMA, type SyncRequest, type SyncResponse } from '@seedmancer/core'
 import type { LocalStore } from './local.ts'
 
-export type SyncState = 'idle' | 'syncing' | 'offline' | 'unauthorized' | 'error'
+export type SyncState = 'idle' | 'syncing' | 'offline' | 'unauthorized' | 'outdated' | 'error'
 export type Send = (path: string, init: RequestInit) => Promise<Response>
 
 /** Un échange complet : envoie tout, reçoit tout. Peut être coupé et relancé à n'importe quel moment. */
@@ -10,7 +10,7 @@ export async function exchange(store: LocalStore, token: string, send: Send = (p
   let resets = 0
   for (;;) {
     const { cursor, changes, rest } = await store.outgoing()
-    const body: SyncRequest = { deviceId, cursor, changes }
+    const body: SyncRequest = { schema: SCHEMA, deviceId, cursor, changes }
     let response: Response
     let data: SyncResponse
     try {
@@ -20,6 +20,8 @@ export async function exchange(store: LocalStore, token: string, send: Send = (p
         body: JSON.stringify(body),
       })
       if (response.status === 401 || response.status === 403) return 'unauthorized'
+      // L'app et le serveur n'ont pas la même version : rien n'est échangé, rien n'est perdu.
+      if (response.status === 426) return 'outdated'
       if (!response.ok) return response.status >= 502 ? 'offline' : 'error'
       data = (await response.json()) as SyncResponse
     } catch {

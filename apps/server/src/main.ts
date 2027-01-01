@@ -4,6 +4,7 @@ import { serve } from '@hono/node-server'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { createApp } from './app.ts'
 import { Store } from './store.ts'
+import { TriliumJob } from './trilium/job.ts'
 
 const env = process.env
 const dataDir = resolve(env.SEEDMANCER_DATA_DIR ?? 'data')
@@ -22,7 +23,7 @@ if (env.SEEDMANCER_TOKEN) {
   console.log(`\nPremier démarrage. Votre clé d'accès, affichée une seule fois :\n\n  ${store.addToken(user)}\n`)
 }
 
-const app = createApp(store)
+const app = createApp(store, new TriliumJob(store, env.SEEDMANCER_TRILIUM_BACKUPS ?? null, join(dataDir, 'import')))
 if (existsSync(join(webDir, 'index.html'))) {
   const index = readFileSync(join(webDir, 'index.html'), 'utf8')
   app.use('*', serveStatic({ root: webDir }))

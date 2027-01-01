@@ -1,26 +1,39 @@
 import Collaboration from '@tiptap/extension-collaboration'
 import { Placeholder } from '@tiptap/extensions'
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react'
-import StarterKit from '@tiptap/starter-kit'
 import { yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import type * as Y from 'yjs'
-import { BODY, titleOf } from '@seedmancer/core'
+import { BODY, titleOf, type FileRef } from '@seedmancer/core'
+import { FileImage, contentExtensions } from '@seedmancer/editor'
 import { go, when } from './App.tsx'
+import { imageUrl, openFile, sizeOf } from './files.ts'
 import type { LocalStore, Summary, Version } from './local.ts'
 import { NoteSession, setText } from './session.ts'
+import { arrange } from './Tree.tsx'
 
-/**
- * Ne jamais retirer un type de bloc de cette liste : Yjs effacerait de la note,
- * pour tous les appareils, les blocs que l'éditeur ne connaît pas.
- */
+const ImageView = FileImage.extend({
+  addNodeView() {
+    return ({ node }) => {
+      const img = document.createElement('img')
+      const { file, mime, width, alt } = node.attrs as { file: string | null; mime: string | null; width: string | null; alt: string }
+      img.alt = alt
+      if (width) img.style.width = width
+      if (file) imageUrl(file, mime ?? 'image/png').then((url) => (img.src = url), () => (img.alt = `Image indisponible hors ligne : ${alt}`))
+      return { dom: img }
+    }
+  },
+})
+
 const extensions = (doc: Y.Doc) => [
-  StarterKit.configure({ undoRedo: false, trailingNode: false, link: { openOnClick: false, protocols: ['http', 'https', 'mailto'] } }),
+  ...contentExtensions(ImageView),
   Collaboration.configure({ document: doc, field: BODY }),
   Placeholder.configure({ placeholder: 'Écrivez ici' }),
 ]
 
-export default function NoteView({ store, note }: { store: LocalStore; note: Summary }) {
+type Props = { store: LocalStore; note: Summary; notes: Summary[] }
+
+export default function NoteView({ store, note, notes }: Props) {
   const [session, setSession] = useState<NoteSession | null>(null)
   useEffect(() => {
     let alive = true
@@ -35,15 +48,32 @@ export default function NoteView({ store, note }: { store: LocalStore; note: Sum
       opened?.close()
     }
   }, [store, note.id])
-  return session ? <Note store={store} note={note} session={session} /> : null
+  return session ? <Note store={store} note={note} notes={notes} session={session} /> : null
 }
 
-function Note({ store, note, session }: { store: LocalStore; note: Summary; session: NoteSession }) {
+function Note({ store, note, notes, session }: Props & { session: NoteSession }) {
   const [showHistory, setShowHistory] = useState(false)
   const [version, setVersion] = useState<{ info: Version; doc: Y.Doc } | null>(null)
   const readOnly = note.trashed || version !== null
   const editor = useEditor({ extensions: extensions(session.doc), editorProps: { attributes: { 'aria-label': 'Texte de la note', spellcheck: 'true' } } }, [session])
   useEffect(() => { editor?.setEditable(!readOnly, false) }, [editor, readOnly])
+
+  const files = note.meta?.files ?? []
+  const [fileError, setFileError] = useState('')
+  const show = (file: FileRef | undefined) => {
+    setFileError('')
+    if (file) openFile(file).catch(() => setFileError(`« ${file.name} » n'a pas pu être ouvert. Ce fichier n'est peut-être pas encore sur cet appareil.`))
+  }
+  /** Un lien s'ouvre d'un clic en lecture, et avec Cmd ou Ctrl pendant l'écriture. Sur écran tactile, un appui suffit. */
+  function follow(e: MouseEvent<HTMLElement>) {
+    const href = (e.target as HTMLElement).closest('.body a[href]')?.getAttribute('href')
+    if (!href) return
+    e.preventDefault()
+    if (!readOnly && !e.metaKey && !e.ctrlKey && !matchMedia('(pointer: coarse)').matches) return
+    if (href.startsWith('#/f/')) show(files.find((f) => f.hash === href.slice(4)))
+    else if (href.startsWith('#/')) location.hash = href.slice(1)
+    else if (/^(https?:|mailto:|tel:)/i.test(href)) window.open(href, '_blank', 'noopener')
+  }
 
   function restore() {
     if (!version || !editor) return
@@ -74,13 +104,17 @@ function Note({ store, note, session }: { store: LocalStore; note: Summary; sess
         </p>
       )}
       <div className="columns">
-        <div className="sheet">
+        <div className="sheet" onClick={follow}>
           {version ? (
             <Preview key={version.info.id} doc={version.doc} />
           ) : (
             <>
               <Title session={session} readOnly={readOnly} onEnter={() => editor?.commands.focus('start')} />
+              {note.meta?.notice && <p className="notice">{NOTICES[note.meta.notice]}</p>}
+              <MainFiles files={files} onOpen={show} />
               <EditorContent editor={editor} className="body" />
+              {fileError && <p role="alert">{fileError}</p>}
+              <Around note={note} notes={notes} onOpen={show} />
             </>
           )}
         </div>
@@ -204,5 +238,54 @@ function TrashBar({ store, note }: { store: LocalStore; note: Summary }) {
         </div>
       </dialog>
     </>
+  )
+}
+
+const NOTICES: Record<NonNullable<NonNullable<Summary['meta']>['notice']>, string> = {
+  canvas: 'Canevas importé de Trilium, en lecture seule pour le moment.',
+  search: "Recherche enregistrée dans Trilium. Sa requête est gardée, mais elle ne s'exécute pas encore ici.",
+  script: "Page ou script de Trilium. Le contenu est gardé, il n'est jamais exécuté.",
+  unsupported: "Ce type de note de Trilium n'est pas encore pris en charge. Le fichier original est joint.",
+}
+
+/** Le fichier que la note représente, ou l'aperçu d'un canevas. */
+function MainFiles({ files, onOpen }: { files: FileRef[]; onOpen: (f: FileRef) => void }) {
+  return files.filter((f) => f.role === 'main' || f.role === 'preview').map((f) =>
+    f.mime.startsWith('image/') ? <Picture key={f.hash} file={f} /> : <ul className="files" key={f.hash}><FileRow file={f} onOpen={onOpen} /></ul>,
+  )
+}
+
+function Picture({ file }: { file: FileRef }) {
+  const [src, setSrc] = useState('')
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let alive = true
+    imageUrl(file.hash, file.mime).then((url) => alive && setSrc(url), () => alive && setFailed(true))
+    return () => { alive = false }
+  }, [file.hash, file.mime])
+  return failed ? <p className="notice">« {file.name} » n'est pas disponible hors ligne.</p> : src ? <img className="picture" src={src} alt={file.name} /> : null
+}
+
+const ROLES: Partial<Record<FileRef['role'], string>> = { original: "Original de l'import", version: 'Ancienne version' }
+
+function FileRow({ file, onOpen }: { file: FileRef; onOpen: (f: FileRef) => void }) {
+  return <li><button onClick={() => onOpen(file)}><strong>{file.name}</strong><span>{[ROLES[file.role], sizeOf(file.size)].filter(Boolean).join(', ')}</span></button></li>
+}
+
+/** Ce qui entoure le texte : notes rangées dedans, étiquettes, relations et fichiers. */
+function Around({ note, notes, onOpen }: { note: Summary; notes: Summary[]; onOpen: (f: FileRef) => void }) {
+  const meta = note.meta ?? {}
+  const inside = useMemo(() => arrange(notes.filter((n) => !n.trashed)).children.get(note.id) ?? [], [notes, note.id])
+  const byId = useMemo(() => new Map(notes.map((n) => [n.id, n])), [notes])
+  // Trilium crée lui-même ces relations à partir des liens du texte.
+  const relations = (meta.relations ?? []).filter((r) => !/^(internal|image|includeNote|relationMap)Link$/.test(r.name))
+  const files = (meta.files ?? []).filter((f) => f.role !== 'main' && f.role !== 'preview' && f.role !== 'image')
+  return (
+    <footer className="around">
+      {inside.length > 0 && <section><h2>Dans cette note</h2><ul>{inside.map(({ note: n }) => <li key={n.id}><a href={`#/n/${n.id}`}>{n.title || 'Sans titre'}</a></li>)}</ul></section>}
+      {relations.length > 0 && <section><h2>Relations</h2><ul>{relations.map((r, i) => <li key={i}>{r.name} : {byId.has(r.to) ? <a href={`#/n/${r.to}`}>{byId.get(r.to)!.title || 'Sans titre'}</a> : 'note absente'}</li>)}</ul></section>}
+      {(meta.labels?.length ?? 0) > 0 && <section><h2>Étiquettes</h2><ul className="labels">{meta.labels!.map((l, i) => <li key={i}>{l.name}{l.value && <> : <b>{l.value}</b></>}</li>)}</ul></section>}
+      {files.length > 0 && <section><h2>Fichiers joints</h2><ul className="files">{files.map((f) => <FileRow key={`${f.hash}${f.name}`} file={f} onOpen={onOpen} />)}</ul></section>}
+    </footer>
   )
 }

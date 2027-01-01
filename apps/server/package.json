@@ -12,7 +12,12 @@
   "dependencies": {
     "@hono/node-server": "^2.2.0",
     "@seedmancer/core": "workspace:*",
+    "@seedmancer/editor": "workspace:*",
+    "@tiptap/core": "^3.35.4",
+    "@tiptap/pm": "^3.35.4",
+    "@tiptap/y-tiptap": "^3.3.3",
     "hono": "^5.0.8",
+    "linkedom": "^0.18.15",
     "yjs": "^13.6.33"
   },
   "devDependencies": {

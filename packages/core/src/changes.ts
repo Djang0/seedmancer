@@ -8,7 +8,39 @@ z.config({ jitless: true })
  * stockée « telle quelle » : son état se reconstruit en rejouant ses changements.
  */
 
+/**
+ * Version du contenu des notes. Le serveur refuse les apps d'une autre version :
+ * un éditeur plus ancien effacerait les blocs qu'il ne connaît pas.
+ */
+export const SCHEMA = 2
+
 const id = z.uuid()
+const hash = z.string().regex(/^[0-9a-f]{64}$/)
+
+export const fileRef = z.strictObject({
+  hash,
+  name: z.string().max(500),
+  mime: z.string().max(200),
+  size: z.int().min(0),
+  /** `main` : la note est ce fichier. `original` : source d'une note importée. */
+  role: z.enum(['main', 'image', 'attachment', 'original', 'preview', 'version']),
+})
+export type FileRef = z.infer<typeof fileRef>
+
+/** Informations d'une note hors de son texte. Chaque champ est remplacé en entier par le dernier changement reçu. */
+export const docMeta = z.strictObject({
+  /** Emplacements. Une note peut en avoir plusieurs, ou aucun si elle est à la racine. */
+  parents: z.array(z.strictObject({ doc: id, position: z.number(), prefix: z.string().max(500).optional() })).max(200),
+  /** Place à la racine, quand elle y figure. */
+  root: z.strictObject({ position: z.number() }),
+  labels: z.array(z.strictObject({ name: z.string().max(500), value: z.string().max(100_000) })).max(5000),
+  relations: z.array(z.strictObject({ name: z.string().max(500), to: id })).max(20_000),
+  files: z.array(fileRef).max(5000),
+  origin: z.strictObject({ app: z.string().max(40), id: z.string().max(200), type: z.string().max(100), mime: z.string().max(200), fingerprint: hash }),
+  notice: z.enum(['canvas', 'search', 'script', 'unsupported']),
+}).partial()
+export type DocMeta = z.infer<typeof docMeta>
+
 const base = { id, docId: id, at: z.iso.datetime(), reason: z.string().max(500).optional() }
 
 export const clientChange = z.discriminatedUnion('kind', [
@@ -19,6 +51,7 @@ export const clientChange = z.discriminatedUnion('kind', [
   }),
   /** `update` : mise à jour Yjs encodée en base64. */
   z.strictObject({ ...base, kind: z.literal('edit'), update: z.base64().max(20_000_000) }),
+  z.strictObject({ ...base, kind: z.literal('meta'), set: docMeta }),
   z.strictObject({ ...base, kind: z.literal('trash') }),
   z.strictObject({ ...base, kind: z.literal('restore') }),
   /** Effacement définitif. Accepté seulement pour une note déjà dans la corbeille. */
@@ -43,11 +76,12 @@ export type Cursor = z.infer<typeof cursor>
 export const START: Cursor = { seq: 0, id: null }
 
 export const syncRequest = z.strictObject({
+  schema: z.literal(SCHEMA),
   deviceId: id,
   cursor,
   changes: z.array(z.unknown()).max(500),
 })
-export type SyncRequest = { deviceId: string; cursor: Cursor; changes: ClientChange[] }
+export type SyncRequest = { schema: typeof SCHEMA; deviceId: string; cursor: Cursor; changes: ClientChange[] }
 
 export type RejectReason = 'invalid' | 'unknown_doc' | 'purged' | 'not_trashed'
 export type PushResult = { id: string; status: 'accepted' | 'duplicate' } | { id: string; status: 'rejected'; reason: RejectReason }
@@ -56,3 +90,27 @@ export type SyncResponse =
   /** Le serveur ne reconnaît pas le curseur : l'appareil repart de zéro et renvoie tout. */
   | { reset: true }
   | { reset: false; results: PushResult[]; changes: Change[]; cursor: Cursor; more: boolean }
+
+/* Import */
+
+export type ImportIssue = { title: string; docId?: string; kind: 'protected' | 'text' | 'missing' | 'readonly' | 'conflict' | 'purged' | 'failed'; detail: string }
+export type ImportReport = {
+  backup: { name: string; modified: string; bytes: number }
+  dryRun: boolean
+  notes: { found: number; created: number; updated: number; unchanged: number; skipped: number }
+  byType: Record<string, number>
+  versions: { found: number; kept: number; identical: number; skipped: number }
+  files: { found: number; kept: number; skipped: number; bytes: number }
+  links: { labels: number; relations: number; brokenRelations: number; clones: number }
+  /** Éléments HTML sans équivalent, dont seul le texte est repris. */
+  simplified: { element: string; count: number }[]
+  issues: ImportIssue[]
+}
+export type ImportState = {
+  backups: { name: string; modified: string; bytes: number }[]
+  /** Faux quand le serveur n'a pas de dossier de sauvegardes Trilium. */
+  configured: boolean
+  running: { dryRun: boolean; done: number; total: number } | null
+  report: ImportReport | null
+  error: string | null
+}

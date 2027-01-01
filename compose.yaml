@@ -4,8 +4,11 @@ services:
     restart: unless-stopped
     environment:
       SEEDMANCER_USER: ${SEEDMANCER_USER:-Moi}
+      SEEDMANCER_TRILIUM_BACKUPS: /trilium
     volumes:
       - seedmancer-data:/data
+      # Sauvegardes Trilium, en lecture seule. Seulement pour l'import.
+      - ${TRILIUM_BACKUPS:-./trilium-sauvegardes}:/trilium:ro
     ports:
       # Local seulement : Tailscale se charge de l'accès et du HTTPS (voir README).
       - "127.0.0.1:8787:8787"

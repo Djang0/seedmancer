@@ -176,3 +176,48 @@ test('encre : le stylet écrit, la paume est ignorée, le doigt fait défiler, a
   await undo.click()
   expect(await differs(await picture(), written)).toBe(0)
 })
+
+test("import Trilium : analyse, import, lecture, et ouvrir une note importée n'y change rien", async ({ page }) => {
+  await signIn(page)
+  await page.getByRole('link', { name: 'Importer' }).click()
+  await page.getByRole('button', { name: 'Analyser' }).click()
+  await page.getByRole('button', { name: 'Importer 5 notes' }).click()
+  await expect(page.getByRole('heading', { name: 'Import terminé' })).toBeVisible()
+  await synced(page)
+
+  await page.getByRole('button', { name: 'Déplier Voyages' }).click()
+  await page.getByRole('link', { name: 'Semaine dans les Alpes' }).click()
+  await expect(body(page).getByRole('cell', { name: 'Annecy' })).toBeVisible()
+  await expect(body(page).getByRole('img')).toHaveJSProperty('complete', true)
+  await expect(body(page).getByRole('img')).toHaveCSS('border-radius', '8px')
+  await expect(body(page).getByRole('img')).toHaveAttribute('style', /60%/)
+  expect(await body(page).getByRole('img').evaluate((i: HTMLImageElement) => i.decode().then(() => i.naturalWidth))).toBeGreaterThan(0)
+  await expect(page.getByText('saison : été')).toBeVisible()
+  await page.getByRole('button', { name: 'Historique' }).click()
+  const versions = page.getByRole('complementary', { name: 'Historique' }).getByRole('listitem')
+  await expect(versions).toHaveCount(2)
+  await versions.nth(1).getByRole('button').click()
+  await expect(page.locator('.sheet')).toContainText('Idée : une semaine en montagne')
+  await page.getByRole('button', { name: 'Fermer' }).click()
+
+  await body(page).getByRole('link', { name: 'Liste de départ' }).click({ modifiers: ['ControlOrMeta'] })
+  await expect(body(page).getByRole('checkbox').first()).toBeChecked()
+  await expect(body(page).getByRole('checkbox').nth(1)).not.toBeChecked()
+  await page.getByRole('link', { name: 'Croquis du chalet' }).click()
+  await expect(page.getByText('en lecture seule pour le moment')).toBeVisible()
+  await expect(page.locator('.picture')).toBeVisible()
+
+  // Ouvrir toutes ces notes n'a créé aucun changement : l'import reste « inchangé ».
+  await page.waitForTimeout(1500)
+  await synced(page)
+  await page.getByRole('link', { name: 'Importer' }).click()
+  await page.getByRole('button', { name: 'Analyser' }).click()
+  await expect(page.getByText('Déjà importées')).toBeVisible()
+  const edits = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((ok) => { const r = indexedDB.open('seedmancer'); r.onsuccess = () => ok(r.result) })
+    const log = await new Promise<{ author: { kind: string }; docId: string }[]>((ok) => { const r = db.transaction('log').objectStore('log').getAll(); r.onsuccess = () => ok(r.result as never) })
+    const imported = new Set(log.filter((c) => c.author.kind === 'import').map((c) => c.docId))
+    return log.filter((c) => c.author.kind === 'user' && imported.has(c.docId)).length
+  })
+  expect(edits).toBe(0)
+})

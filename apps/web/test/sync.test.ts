@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import { BODY, TITLE, plainText, titleOf } from '@seedmancer/core'
+import { SCHEMA } from '@seedmancer/core'
 import { createApp } from '../../server/src/app.ts'
 import { Store } from '../../server/src/store.ts'
 import { LocalStore } from '../src/local.ts'
@@ -185,4 +186,33 @@ test('plus de changements que ne peut en porter un seul échange', async () => {
   expect(await sync(b)).toBe('idle')
   expect(await b.list()).toHaveLength(620)
   expect(await a.unsynced()).toEqual({ waiting: 0, rejected: 0 })
+})
+
+test("les informations d'une note suivent la synchro, le dernier changement l'emporte champ par champ", async () => {
+  const a = await device()
+  const id = await a.create()
+  await type(a, id, 'texte')
+  await sync(a)
+  const folder = crypto.randomUUID()
+  const set = (meta: object) => server.push([{ id: crypto.randomUUID(), docId: id, at: new Date().toISOString(), kind: 'meta', set: meta }], { kind: 'import', name: 'Trilium' }, crypto.randomUUID())
+  expect(set({ labels: [{ name: 'site', value: 'Coo' }], parents: [] })[0]?.status).toBe('accepted')
+  set({ parents: [{ doc: folder, position: 1 }] })
+  expect(set({ files: [{ hash: '0'.repeat(64), name: 'x', mime: 'x', size: 1, role: 'image' }] })[0]).toMatchObject({ reason: 'invalid' })
+  await sync(a)
+  expect((await a.list())[0]?.meta).toEqual({ labels: [{ name: 'site', value: 'Coo' }], parents: [{ doc: folder, position: 1 }] })
+  await a.mark(id, 'trash')
+  await sync(a)
+  set({ labels: [] })
+  await sync(a)
+  expect((await a.list())[0]).toMatchObject({ trashed: true, meta: { labels: [] } })
+})
+
+test("une app d'une autre version n'échange rien et garde ce qui attend", async () => {
+  const a = await device()
+  const id = await a.create()
+  await type(a, id, 'en attente')
+  const older: Send = (p, i) => send(p, { ...i, body: JSON.stringify({ ...JSON.parse(String(i.body)), schema: SCHEMA - 1 }) })
+  expect(await sync(a, older)).toBe('outdated')
+  expect((await a.unsynced()).waiting).toBe(2)
+  expect(await sync(a)).toBe('idle')
 })
