@@ -4,8 +4,8 @@ Le journal des changements est la source de vérité. L'état d'une note se reco
 
 ## Trajet d'une frappe
 
-1. **Brouillon** : la mise à jour Yjs est écrite dans IndexedDB, avec la durabilité `strict`.
-2. **Envoi** : les brouillons d'une note sont réunis en un changement doté d'un identifiant unique.
+1. **Brouillon** : la mise à jour Yjs est écrite dans IndexedDB sans attendre le disque physique.
+2. **Envoi** : les brouillons d'une note sont réunis en un changement doté d'un identifiant unique, confirmé sur le disque. Cela arrive à chaque pause, et au plus tard toutes les 4 secondes.
 3. **Journal** : le serveur attribue un rang et un auteur, puis le changement redescend vers tous les appareils.
 
 Une entrée ne quitte une étape que dans la transaction qui l'inscrit à la suivante. Un envoi accepté reste donc dans la file jusqu'à son retour par le journal.
@@ -22,7 +22,8 @@ Une entrée ne quitte une étape que dans la transaction qui l'inscrit à la sui
 
 ## Limites connues
 
-- Un arrêt brutal peut perdre les toutes dernières millisecondes de frappe, le temps d'une écriture sur l'appareil.
+- App tuée : les toutes dernières millisecondes de frappe peuvent manquer, le temps d'une écriture sur l'appareil.
+- Coupure de courant : les 4 dernières secondes environ peuvent manquer.
 - Une modification faite hors ligne sur une note purgée ailleurs est perdue : la purge l'emporte.
 - Après la restauration d'une vieille sauvegarde du serveur, les changements renvoyés par un appareil portent le nom de son utilisateur, même s'ils venaient d'une IA.
 - L'historique montre l'auteur de chaque version, pas encore celui de chaque passage.

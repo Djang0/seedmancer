@@ -35,6 +35,8 @@ export async function exchange(store: LocalStore, token: string, send: Send = (p
   }
 }
 
+const MAX_WAIT = 4000
+
 export class Syncer {
   state: SyncState = 'idle'
   readonly #store: LocalStore
@@ -44,6 +46,7 @@ export class Syncer {
   #again = false
   #timer: ReturnType<typeof setTimeout> | undefined
   #stopped = false
+  #since: number | null = null
 
   constructor(store: LocalStore, token: () => string | null, onState: (state: SyncState) => void) {
     this.#store = store
@@ -68,9 +71,15 @@ export class Syncer {
     }
   }
 
+  /** Attend une pause dans la frappe, mais jamais plus de `MAX_WAIT` : les brouillons sont alors scellés sur le disque. */
   soon(delay = 1200) {
+    const now = Date.now()
+    this.#since ??= now
     clearTimeout(this.#timer)
-    this.#timer = setTimeout(() => void this.#run(), delay)
+    this.#timer = setTimeout(() => {
+      this.#since = null
+      void this.#run()
+    }, Math.max(0, Math.min(delay, this.#since + MAX_WAIT - now)))
   }
 
   async #run() {

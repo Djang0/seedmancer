@@ -171,17 +171,23 @@ export class LocalStore {
     return docId
   }
 
+  /**
+   * Chemin le plus court possible, pour que la frappe survive à un arrêt brutal de l'app.
+   * `relaxed` n'attend pas le disque physique : la mise en file d'envoi, `strict`, s'en charge
+   * au plus tard quelques secondes après et protège aussi d'une coupure de courant.
+   */
   async saveDraft(docId: string, update: Uint8Array, doc: Y.Doc, reason?: string) {
-    const saved = await this.#write(async (tx) => {
-      const summary = await tx.objectStore('docs').get(docId)
-      // Note purgée depuis un autre appareil pendant l'édition.
-      if (!summary) return false
+    const tx = this.#db.transaction(['drafts', 'docs'], 'readwrite', { durability: 'relaxed' })
+    const docs = tx.objectStore('docs')
+    const summary = await docs.get(docId)
+    if (summary) {
       const at = now()
-      await tx.objectStore('drafts').add({ docId, update, at, ...(reason ? { reason } : {}) })
-      await tx.objectStore('docs').put({ ...summary, title: titleOf(doc), excerpt: excerptOf(doc), updatedAt: at })
-      return true
-    })
-    if (saved) this.#changed([docId])
+      void tx.objectStore('drafts').add({ docId, update, at, ...(reason ? { reason } : {}) })
+      void docs.put({ ...summary, title: titleOf(doc), excerpt: excerptOf(doc), updatedAt: at })
+    }
+    await tx.done
+    // Sans résumé, la note a été purgée depuis un autre appareil pendant l'édition.
+    if (summary) this.#changed([docId])
   }
 
   async mark(docId: string, kind: 'trash' | 'restore' | 'purge') {
