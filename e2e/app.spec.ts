@@ -24,16 +24,17 @@ async function browser(profile: string): Promise<{ context: BrowserContext; page
 }
 
 test("critère de l'étape 1 : deux appareils hors ligne, arrêt brutal, aucune perte", async () => {
+  const title = `Carnet ${crypto.randomUUID().slice(0, 8)}`
   const profiles = [0, 1].map(() => mkdtempSync(join(tmpdir(), 'seedmancer-profil-')))
   const a = await browser(profiles[0]!)
   let b = await browser(profiles[1]!)
   await signIn(a.page)
   await a.page.getByRole('button', { name: 'Nouvelle note' }).click()
-  await a.page.getByLabel('Titre', { exact: true }).fill('Carnet de vol')
+  await a.page.getByLabel('Titre', { exact: true }).fill(title)
   await body(a.page).pressSequentially('Commun.')
   await synced(a.page)
   await signIn(b.page)
-  await open(b.page, 'Carnet de vol')
+  await open(b.page, title)
   await expect(body(b.page)).toContainText('Commun.')
 
   await a.context.setOffline(true)
@@ -55,7 +56,7 @@ test("critère de l'étape 1 : deux appareils hors ligne, arrêt brutal, aucune 
   b = await browser(profiles[1]!)
   await b.context.setOffline(true)
   await b.page.goto(BASE) // servi par le service worker
-  await open(b.page, 'Carnet de vol')
+  await open(b.page, title)
   await expect(body(b.page)).toHaveText('Écrit sur B. Commun.')
 
   await a.context.setOffline(false)
