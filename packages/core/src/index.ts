@@ -1,3 +1,5 @@
+export * from './blocks.ts'
 export * from './changes.ts'
 export * from './encoding.ts'
+export * from './query.ts'
 export * from './replay.ts'

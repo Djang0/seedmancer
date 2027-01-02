@@ -3,7 +3,8 @@ import { Readable } from 'node:stream'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { secureHeaders } from 'hono/secure-headers'
-import { SCHEMA, syncRequest, type Author, type SyncResponse } from '@seedmancer/core'
+import { SCHEMA, spaceName, syncRequest, type Author, type SyncResponse } from '@seedmancer/core'
+import { createMcp } from './mcp.ts'
 import type { Store } from './store.ts'
 import type { TriliumJob } from './trilium/job.ts'
 
@@ -25,9 +26,22 @@ export function createApp(store: Store, trilium?: TriliumJob) {
 
   app.get('/api/health', (c) => c.json({ ok: true }))
 
+  const authorOf = (header: string | undefined) => {
+    const token = header?.match(/^Bearer (\S+)$/i)?.[1]
+    return token ? store.authorOf(token) : null
+  }
+
+  // Les IA n'ont que cette porte. La clé de l'utilisateur n'y est pas acceptée : elle ouvrirait tous les espaces.
+  const mcp = createMcp(store)
+  app.all('/mcp', bodyLimit({ maxSize: 1_000_000 }), async (c) => {
+    const author = authorOf(c.req.header('authorization'))
+    if (!author) return c.json({ error: 'unauthorized' }, 401)
+    if (author.kind !== 'ai' || !author.project) return c.json({ error: 'forbidden' }, 403)
+    return mcp(c.req.raw, { ...author, project: author.project })
+  })
+
   app.use('/api/*', async (c, next) => {
-    const token = c.req.header('authorization')?.match(/^Bearer (\S+)$/)?.[1]
-    const author = token ? store.authorOf(token) : null
+    const author = authorOf(c.req.header('authorization'))
     if (!author) return c.json({ error: 'unauthorized' }, 401)
     c.set('author', author)
     await next()
@@ -36,7 +50,7 @@ export function createApp(store: Store, trilium?: TriliumJob) {
   app.get('/api/me', (c) => c.json(c.var.author))
 
   // La suite donne accès à toutes les notes : elle est réservée à l'utilisateur.
-  // Les agents IA passeront par MCP, avec des droits limités à leur espace.
+  // Les agents IA passent par MCP, avec des droits limités à leur espace.
   app.use('/api/*', async (c, next) => {
     if (c.var.author.kind !== 'user') return c.json({ error: 'forbidden' }, 403)
     await next()
@@ -55,6 +69,14 @@ export function createApp(store: Store, trilium?: TriliumJob) {
     const results = store.push(changes, c.var.author, deviceId)
     return c.json<SyncResponse>({ reset: false, generation: store.generation(), results, ...store.pull(cursor) })
   })
+
+  app.get('/api/accesses', (c) => c.json(store.accesses()))
+  app.post('/api/accesses', async (c) => {
+    const project = spaceName.safeParse(((await c.req.json().catch(() => null)) as { project?: unknown } | null)?.project)
+    if (!project.success) return c.json({ error: 'invalid_request' }, 400)
+    return c.json({ token: store.addToken({ kind: 'ai', name: 'Claude', project: project.data }) }, 201)
+  })
+  app.delete('/api/accesses/:id', (c) => (store.revoke(c.req.param('id')) ? c.json({ ok: true }) : c.json({ error: 'not_found' }, 404)))
 
   app.get('/api/files/:hash', (c) => {
     const path = store.filePath(c.req.param('hash'))

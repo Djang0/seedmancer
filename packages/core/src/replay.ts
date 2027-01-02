@@ -26,7 +26,7 @@ export function titleOf(doc: Y.Doc): string {
   return doc.getText(TITLE).toString().trim()
 }
 
-/** Texte brut du corps, un bloc par ligne. Sert aux extraits et, plus tard, à la recherche. */
+/** Texte brut du corps, un bloc par ligne. Sert aux extraits et à la recherche. */
 export function plainText(doc: Y.Doc): string {
   const walk = (node: Y.XmlFragment | Y.XmlElement | Y.XmlText): string => {
     if (node instanceof Y.XmlText) {
