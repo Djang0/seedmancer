@@ -16,6 +16,7 @@ Notes, idées et base de connaissances, open source et auto-hébergeables.
 - Dossiers, étiquettes, images et fichiers joints
 - Import depuis Trilium, avec les anciennes versions
 - Cartes : une image zoomable et des marqueurs, avec nom, description et note liée
+- Reprise d'une carte Trilium faite avec une note de rendu, sans exécuter son script
 - Banc d'essai du stylet (`#/encre`)
 
 ## Installer

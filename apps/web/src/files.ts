@@ -29,7 +29,7 @@ export async function keptFile(hash: string): Promise<ArrayBuffer | null> {
 }
 
 /** Envoie un fichier au serveur et le garde sur l'appareil. Demande une connexion. */
-export async function sendFile(file: File): Promise<FileRef> {
+async function sendFile(file: File): Promise<FileRef> {
   const bytes = await file.arrayBuffer()
   const response = await fetch('/api/files', { method: 'POST', headers: { authorization: `Bearer ${token()}`, 'content-type': 'application/octet-stream' }, body: bytes })
   if (!response.ok) throw new Error(`Envoi refusé (${response.status})`)
@@ -37,6 +37,15 @@ export async function sendFile(file: File): Promise<FileRef> {
   const cache = await caches.open(CACHE).catch(() => null)
   await cache?.put(`/api/files/${hash}`, new Response(bytes)).catch(() => {}) // appareil plein : relu en ligne
   return { hash, size, name: file.name.slice(0, 500) || 'Image', mime: file.type, role: 'main' }
+}
+
+/** Formats que tous les navigateurs affichent. Un iPad convertit alors lui-même ses photos HEIC. */
+export const PICTURES = 'image/png,image/jpeg,image/webp,image/gif'
+
+/** Vérifie qu'une image s'affiche, puis l'envoie. Les erreurs sont écrites pour l'utilisateur. */
+export async function sendPicture(file: File): Promise<FileRef> {
+  await createImageBitmap(file).then((b) => b.close(), () => { throw new Error("Cette image n'est pas lisible. Essayez un fichier PNG ou JPEG.") })
+  return sendFile(file).catch(() => { throw new Error("L'image n'a pas pu être envoyée au serveur. Vérifiez la connexion, puis réessayez.") })
 }
 
 /** Une note effacée ou retirée n'a plus à occuper l'appareil. */

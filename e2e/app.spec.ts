@@ -198,7 +198,7 @@ test("import Trilium : analyse, import, lecture, et ouvrir une note importée n'
   await signIn(page)
   await page.getByRole('link', { name: 'Importer' }).click()
   await page.getByRole('button', { name: 'Analyser' }).click()
-  await page.getByRole('button', { name: 'Importer 5 notes' }).click()
+  await page.getByRole('button', { name: 'Importer 10 notes' }).click()
   await expect(page.getByRole('heading', { name: 'Import terminé' })).toBeVisible()
   await synced(page)
 
@@ -349,4 +349,25 @@ test("critère de l'étape 3 : une clé de projet, une idée, une note à relire
   await page.getByRole('button', { name: "Confirmer : couper l'accès" }).click()
   await expect(page.getByText("Aucune IA n'a accès à vos notes.")).toBeVisible()
   expect((await request.post(url!, { headers: { authorization: `Bearer ${key}` }, data: {} })).status()).toBe(401)
+})
+
+test("carte d'une note de rendu Trilium : reprise avec ses marqueurs et leurs notes, sans exécuter le script", async ({ page }) => {
+  await signIn(page)
+  await page.getByRole('link', { name: 'Jeu de rôle' }).click()
+  await expect(page.getByText('une carte avec 2 marqueurs')).toBeVisible()
+  await page.getByRole('button', { name: 'Reprendre la carte' }).click()
+  const pins = page.locator('.map-canvas .pin')
+  await expect(pins).toHaveCount(2)
+  await expect(page.getByText('jamais exécuté')).toHaveCount(0)
+  const image = (await page.locator('.leaflet-image-layer').boundingBox())!
+  const bourg = (await page.locator('.pin[title="Bourg"]').boundingBox())!
+  // lat se compte depuis le bas : 600 sur 800 est au quart de la hauteur.
+  expect(Math.abs(bourg.x + 16 - (image.x + image.width / 4))).toBeLessThan(3)
+  expect(Math.abs(bourg.y + 41 - (image.y + image.height / 4))).toBeLessThan(3)
+  if (process.env.CAPTURES) await page.screenshot({ path: `${process.env.CAPTURES}/reprise.png` })
+  await synced(page)
+  await page.reload()
+  await page.locator('.pin[title="Bourg"]').click()
+  await page.getByRole('link', { name: 'Ouvrir « Liste de départ »' }).click()
+  await expect(page.getByLabel('Titre', { exact: true })).toHaveValue('Liste de départ')
 })
