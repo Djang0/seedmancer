@@ -101,6 +101,23 @@ test("revenir à une ancienne version garde la mise en forme et l'historique", a
   await expect(body(page).locator('strong')).toHaveText('Important')
 })
 
+test('encadré : créer, changer de genre, retirer', async ({ page }) => {
+  await signIn(page)
+  await page.getByRole('button', { name: 'Nouvelle note' }).click()
+  await page.getByLabel('Titre', { exact: true }).fill('Encadrés')
+  await body(page).click()
+  await body(page).pressSequentially('À retenir')
+  await page.getByRole('button', { name: 'Encadré' }).click()
+  await page.getByLabel("Genre de l'encadré").selectOption('tip')
+  await expect(body(page).locator('aside[data-callout="tip"]')).toHaveText('À retenir')
+  await synced(page)
+  await page.reload()
+  await body(page).locator('aside p').click()
+  await page.getByRole('button', { name: 'Encadré' }).click()
+  await expect(body(page).locator('aside')).toHaveCount(0)
+  await expect(body(page)).toHaveText('À retenir')
+})
+
 test('corbeille, restauration et effacement définitif', async ({ page }) => {
   await signIn(page)
   await page.getByRole('button', { name: 'Nouvelle note' }).click()
@@ -192,6 +209,7 @@ test("import Trilium : analyse, import, lecture, et ouvrir une note importée n'
   await expect(body(page).getByRole('img')).toHaveCSS('border-radius', '8px')
   await expect(body(page).getByRole('img')).toHaveAttribute('style', /60%/)
   expect(await body(page).getByRole('img').evaluate((i: HTMLImageElement) => i.decode().then(() => i.naturalWidth))).toBeGreaterThan(0)
+  await expect(body(page).locator('aside[data-callout="warning"]')).toHaveText('Réserver le refuge')
   await expect(page.getByText('saison : été')).toBeVisible()
   await page.getByRole('button', { name: 'Historique' }).click()
   const versions = page.getByRole('complementary', { name: 'Historique' }).getByRole('listitem')

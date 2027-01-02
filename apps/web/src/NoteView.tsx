@@ -5,7 +5,7 @@ import { yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap'
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import type * as Y from 'yjs'
 import { BODY, titleOf, type FileRef } from '@seedmancer/core'
-import { FileImage, contentExtensions } from '@seedmancer/editor'
+import { CALLOUTS, FileImage, contentExtensions, type CalloutKind } from '@seedmancer/editor'
 import { go, when } from './App.tsx'
 import { imageUrl, openFile, sizeOf } from './files.ts'
 import type { LocalStore, Summary, Version } from './local.ts'
@@ -142,12 +142,14 @@ function Title({ session, readOnly, onEnter }: { session: NoteSession; readOnly:
   )
 }
 
+const CALLOUT_NAMES: Record<CalloutKind, string> = { note: 'Note', tip: 'Astuce', important: 'Important', caution: 'Prudence', warning: 'Attention' }
+
 function Toolbar({ editor }: { editor: Editor }) {
   const on = useEditorState({
     editor,
     selector: ({ editor: e }) => ({
       bold: e.isActive('bold'), italic: e.isActive('italic'), h: e.isActive('heading', { level: 2 }),
-      ul: e.isActive('bulletList'), ol: e.isActive('orderedList'), quote: e.isActive('blockquote'), undo: e.can().undo(), redo: e.can().redo(),
+      ul: e.isActive('bulletList'), ol: e.isActive('orderedList'), quote: e.isActive('blockquote'), callout: e.isActive('callout'), kind: e.getAttributes('callout').kind as CalloutKind | undefined, undo: e.can().undo(), redo: e.can().redo(),
     }),
   })
   const run = () => editor.chain().focus()
@@ -159,6 +161,12 @@ function Toolbar({ editor }: { editor: Editor }) {
       <button aria-pressed={on.ul} onClick={() => run().toggleBulletList().run()}>Liste</button>
       <button aria-pressed={on.ol} onClick={() => run().toggleOrderedList().run()}>Numéros</button>
       <button aria-pressed={on.quote} onClick={() => run().toggleBlockquote().run()}>Citation</button>
+      <button aria-pressed={on.callout} onClick={() => run().toggleWrap('callout').run()}>Encadré</button>
+      {on.callout && (
+        <select aria-label="Genre de l'encadré" value={on.kind ?? 'note'} onPointerDown={(e) => e.stopPropagation()} onChange={(e) => run().updateAttributes('callout', { kind: e.target.value }).run()}>
+          {CALLOUTS.map((k) => <option key={k} value={k}>{CALLOUT_NAMES[k]}</option>)}
+        </select>
+      )}
       <button disabled={!on.undo} onClick={() => run().undo().run()}>Annuler</button>
       <button disabled={!on.redo} onClick={() => run().redo().run()}>Refaire</button>
     </div>
@@ -189,7 +197,7 @@ function History({ store, note, current, onPick }: { store: LocalStore; note: Su
     return store.subscribe((ids) => { if (ids.includes(note.id)) read() })
   }, [store, note.id])
   return (
-    <aside aria-label="Historique">
+    <aside className="history" aria-label="Historique">
       <h2>Historique</h2>
       {versions.length === 0 && <p>Les versions apparaissent ici après la première synchro.</p>}
       <ol>

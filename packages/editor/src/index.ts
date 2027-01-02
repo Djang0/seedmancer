@@ -32,6 +32,29 @@ export const FileImage = Node.create({
   renderHTML: ({ HTMLAttributes }) => ['img', mergeAttributes(HTMLAttributes)],
 })
 
+export const CALLOUTS = ['note', 'tip', 'important', 'caution', 'warning'] as const
+export type CalloutKind = (typeof CALLOUTS)[number]
+export const calloutKind = (value: string | null | undefined): CalloutKind => CALLOUTS.find((k) => k === value) ?? 'note'
+
+/** Encadré. Son genre décide de sa couleur et de son intitulé à l'écran. */
+export const Callout = Node.create({
+  name: 'callout',
+  group: 'block',
+  content: 'block+',
+  defining: true,
+  addAttributes() {
+    return {
+      kind: {
+        default: 'note',
+        parseHTML: (el: HTMLElement) => calloutKind(el.getAttribute('data-callout')),
+        renderHTML: (attrs: Record<string, unknown>) => ({ 'data-callout': attrs.kind }),
+      },
+    }
+  },
+  parseHTML: () => [{ tag: 'aside[data-callout]' }],
+  renderHTML: ({ HTMLAttributes }) => ['aside', mergeAttributes(HTMLAttributes), 0],
+})
+
 export const contentExtensions = (image: Node = FileImage): Extensions => [
   // `undoRedo` est assuré par Yjs. `trailingNode` écrirait dans une note rien qu'en l'ouvrant.
   StarterKit.configure({ undoRedo: false, trailingNode: false, link: { openOnClick: false, autolink: true, protocols: ['mailto', 'tel'] } }),
@@ -43,6 +66,7 @@ export const contentExtensions = (image: Node = FileImage): Extensions => [
   TextStyle,
   Color,
   BackgroundColor,
+  Callout,
   image,
 ]
 

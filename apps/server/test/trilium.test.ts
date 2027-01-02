@@ -200,6 +200,18 @@ test.each([
   for (const e of expected) expect(text(html)).toContain(e)
 })
 
+test('encadrés et surlignage gardent leur sens, même imbriqués', () => {
+  const { doc, simplified, lostText } = convert('<aside class="admonition warning"><p>Attention</p><ul><li>un</li></ul><aside class="admonition tip"><p>Astuce <mark>ici</mark></p></aside></aside><aside class="admonition maison"><p>Autre</p></aside>', none)
+  const [first, second] = doc.toJSON().content as { type: string; attrs: { kind: string }; content: { type: string; attrs?: { kind: string } }[] }[]
+  expect(first).toMatchObject({ type: 'callout', attrs: { kind: 'warning' } })
+  expect(first!.content.map((c) => c.type)).toEqual(['paragraph', 'bulletList', 'callout'])
+  expect(first!.content[2]!.attrs!.kind).toBe('tip')
+  expect(JSON.stringify(first)).toContain('#fdfd77')
+  expect(second).toMatchObject({ type: 'callout', attrs: { kind: 'note' } })
+  expect(simplified).toEqual(['encadré « maison », devenu « note »'])
+  expect(lostText).toEqual([])
+})
+
 test("aperçu de lien, lien dangereux et image absente : rien n'est perdu en silence", () => {
   const card = convert('<section class="link-embed" data-url="https://exemple.be/a" data-title="Un article" data-description="Résumé"></section>', none)
   expect(JSON.stringify(card.doc.toJSON())).toContain('https://exemple.be/a')

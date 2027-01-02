@@ -1,5 +1,5 @@
 import { DOMParser as ProseMirrorParser, type Node as DocNode, type Schema } from '@tiptap/pm/model'
-import { contentSchema } from '@seedmancer/editor'
+import { calloutKind, contentSchema } from '@seedmancer/editor'
 import { parseHTML } from 'linkedom'
 
 /** Conversion du HTML d'une note Trilium vers le contenu d'une note Seedmancer. */
@@ -18,6 +18,7 @@ export const schema = () => (cached ??= contentSchema())
 const squash = (s: string) => s.replace(/[\s\u200b\ufeff]+/g, '')
 /** Éléments dont la mise en forme est reprise, ou sans effet visible. */
 const KNOWN = new Set('a b blockquote br code col colgroup div em figcaption figure h1 h2 h3 h4 h5 h6 hr i img input label li ol p pre s span strong sub sup table tbody td tfoot th thead tr u ul del strike'.split(' '))
+const MARKERS: Record<string, string> = { yellow: '#fdfd77', green: '#62f962', pink: '#fc7899', blue: '#72ccfd' }
 const SAFE_URL = /^(https?:|mailto:|tel:)/i
 
 export function convert(html: string, target: Target): Converted {
@@ -129,11 +130,18 @@ export function convert(html: string, target: Target): Converted {
       simplified.push(`${signature()}, devenu un lien`)
       continue
     }
+    if (tag === 'mark') {
+      const span = document.createElement('span')
+      const color = Object.keys(MARKERS).find((c) => classes.some((k) => k.includes(c))) ?? 'yellow'
+      span.setAttribute('style', `background-color: ${MARKERS[color]}`)
+      span.append(...el.childNodes)
+      el.replaceWith(span)
+      continue
+    }
     if (tag === 'aside' && classes.includes('admonition')) {
-      const quote = document.createElement('blockquote')
-      quote.append(...el.childNodes)
-      el.replaceWith(quote)
-      simplified.push('encadré, devenu une citation')
+      const kind = classes.find((c) => c !== 'admonition') ?? 'note'
+      el.setAttribute('data-callout', calloutKind(kind))
+      if (calloutKind(kind) !== kind) simplified.push(`encadré « ${kind} », devenu « note »`)
       continue
     }
     if (tag === 'figcaption' || tag === 'caption') {

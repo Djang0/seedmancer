@@ -12,7 +12,7 @@ z.config({ jitless: true })
  * Version du contenu des notes. Le serveur refuse les apps d'une autre version :
  * un éditeur plus ancien effacerait les blocs qu'il ne connaît pas.
  */
-export const SCHEMA = 2
+export const SCHEMA = 3
 
 const id = z.uuid()
 const hash = z.string().regex(/^[0-9a-f]{64}$/)

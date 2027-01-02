@@ -92,6 +92,19 @@ main { display: flex; flex-direction: column; min-height: 0; padding-top: env(sa
 .tiptap ul[data-type='taskList'] li { display: flex; gap: 10px; }
 .tiptap ul[data-type='taskList'] li > div { flex: 1; }
 .tiptap ul[data-type='taskList'] input { width: 20px; height: 20px; margin-top: 4px; accent-color: #17806a; }
+.tiptap aside { --tone: light-dark(#1f5fbf, #8fbcff); width: auto; max-height: none; overflow: visible; padding: 12px 16px; border-radius: 10px; background: color-mix(in srgb, var(--tone) 11%, var(--bg)); }
+.tiptap aside::before { content: 'Note'; display: block; color: var(--tone); font-size: 14px; font-weight: 650; }
+.tiptap aside > * + * { margin-top: 0.6em; }
+.tiptap aside[data-callout='tip'] { --tone: light-dark(#0b7552, #7fe0bd); }
+.tiptap aside[data-callout='tip']::before { content: 'Astuce'; }
+.tiptap aside[data-callout='important'] { --tone: light-dark(#7438b5, #cda6f7); }
+.tiptap aside[data-callout='important']::before { content: 'Important'; }
+.tiptap aside[data-callout='caution'] { --tone: light-dark(#b3123f, #ff8fa8); }
+.tiptap aside[data-callout='caution']::before { content: 'Prudence'; }
+.tiptap aside[data-callout='warning'] { --tone: light-dark(#8a5300, #f5c065); }
+.tiptap aside[data-callout='warning']::before { content: 'Attention'; }
+.tiptap span[style*='background-color'] { color: #14211d; }
+.toolbar select { min-height: 44px; padding: 0 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: inherit; font: inherit; }
 .tiptap hr { border: 0; border-top: 1px solid var(--line); }
 .notice { margin-top: 14px; padding: 10px 14px; border-radius: 10px; background: var(--tint); }
 .around { display: grid; gap: 22px; margin-top: 44px; }
@@ -124,13 +137,13 @@ main { display: flex; flex-direction: column; min-height: 0; padding-top: env(sa
 .import li a { color: var(--action); }
 [role='alert']:not(.banner) { color: var(--danger); }
 
-aside { width: 290px; overflow-y: auto; padding: 18px 12px; background: var(--tint); }
-aside h2 { padding: 0 10px 8px; font-size: 18px; }
-aside > p { padding: 0 10px; color: var(--soft); }
-aside ol { padding: 0; list-style: none; }
-aside li button { display: grid; width: 100%; padding: 8px 10px; text-align: left; }
-aside li span, aside li small { color: var(--soft); font-size: 14px; font-weight: 450; }
-aside li span[data-author='ai'] { color: var(--danger); }
+.history { width: 290px; overflow-y: auto; padding: 18px 12px; background: var(--tint); }
+.history h2 { padding: 0 10px 8px; font-size: 18px; }
+.history > p { padding: 0 10px; color: var(--soft); }
+.history ol { padding: 0; list-style: none; }
+.history li button { display: grid; width: 100%; padding: 8px 10px; text-align: left; }
+.history li span, .history li small { color: var(--soft); font-size: 14px; font-weight: 450; }
+.history li span[data-author='ai'] { color: var(--danger); }
 dialog { width: min(440px, calc(100% - 32px)); padding: 24px; border: 0; border-radius: 16px; background: var(--bg); color: var(--ink); }
 dialog::backdrop { background: #04140fb0; }
 dialog h2 { font-size: 21px; line-height: 1.25; }
@@ -151,6 +164,6 @@ dialog .actions { justify-content: flex-end; margin-top: 18px; }
   .sheet { padding: 22px 20px 40vh; }
   .title { font-size: 28px; }
   .columns { flex-direction: column-reverse; }
-  aside { width: auto; max-height: 45%; }
+  .history { width: auto; max-height: 45%; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
