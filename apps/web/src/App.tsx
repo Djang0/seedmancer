@@ -2,12 +2,15 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import type { LocalStore, Summary } from './local.ts'
 import { keepOnly, useToken } from './files.ts'
+import { TextIndex, findNotes } from './search.ts'
 import { NoteSession } from './session.ts'
 import { Tree } from './Tree.tsx'
 import { Syncer, type SyncState } from './sync.ts'
+import { parseQuery, isEmptyQuery } from '@seedmancer/core'
 
 const NoteView = lazy(() => import('./NoteView.tsx'))
 const InkView = lazy(() => import('./InkView.tsx'))
+const AccessView = lazy(() => import('./AccessView.tsx'))
 const ImportView = lazy(() => import('./ImportView.tsx'))
 
 const readHash = () => location.hash.replace(/^#\/?/, '')
@@ -67,7 +70,9 @@ function Workspace({ store, token, onSignOut }: { store: LocalStore; token: stri
   const tokenRef = useRef(token)
   tokenRef.current = token
   useToken(() => tokenRef.current)
-  const [view, setView] = useState<'folders' | 'recent'>('folders')
+  const [view, setView] = useState<'folders' | 'recent' | 'inbox' | 'review'>('folders')
+  const index = useMemo(() => new TextIndex(store), [store])
+  const [read, setRead] = useState(0)
   const registration = useRef<ServiceWorkerRegistration | undefined>(undefined)
   const { needRefresh: [stale], updateServiceWorker } = useRegisterSW({ onRegisteredSW: (_url, r) => { registration.current = r } })
   // Une app installée peut rester ouverte des jours : elle cherche elle-même sa mise à jour.
@@ -98,14 +103,15 @@ function Workspace({ store, token, onSignOut }: { store: LocalStore; token: stri
 
   useEffect(() => {
     const syncer = new Syncer(store, () => tokenRef.current, (s) => { setSync(s); void reload() })
-    const unsubscribe = store.subscribe((_ids, from) => {
+    const unsubscribe = store.subscribe((ids, from) => {
+      index.forget(ids)
       void reload()
       if (from === 'here') syncer.soon()
     })
     void reload()
     const stop = syncer.start()
     return () => { stop(); unsubscribe() }
-  }, [store, reload])
+  }, [store, reload, index])
 
   const cleaned = useRef(false)
   useEffect(() => {
@@ -116,11 +122,24 @@ function Workspace({ store, token, onSignOut }: { store: LocalStore; token: stri
 
   const inTrash = path === 'corbeille'
   const importing = path === 'import'
+  const accesses = path === 'acces'
   const noteId = path.startsWith('n/') ? path.slice(2) : null
+  const searching = !isEmptyQuery(parseQuery(query))
+  // Les textes ne sont lus qu'à la première recherche, puis seulement quand une note change.
+  useEffect(() => {
+    if (!searching || !notes) return
+    let stopped = false
+    void index.fill(notes.map((n) => n.id), () => setRead((n) => n + 1), () => stopped).catch(console.error)
+    return () => { stopped = true }
+  }, [searching, notes, index])
+  const alive = useMemo(() => (notes ?? []).filter((n) => !n.trashed), [notes])
+  const ideas = useMemo(() => alive.filter((n) => n.type === 'idea'), [alive])
+  const toReview = useMemo(() => alive.filter((n) => n.meta?.unreviewed || n.proposals), [alive])
   const shown = useMemo(() => {
-    const words = fold(query).split(/\s+/).filter(Boolean)
-    return (notes ?? []).filter((n) => n.trashed === inTrash && words.every((w) => fold(`${n.title} ${n.excerpt}`).includes(w)))
-  }, [notes, inTrash, query])
+    if (searching) return findNotes((notes ?? []).filter((n) => n.trashed === inTrash), query, index)
+    if (inTrash) return (notes ?? []).filter((n) => n.trashed)
+    return view === 'inbox' ? ideas : view === 'review' ? toReview : view === 'folders' ? alive.filter((n) => n.type !== 'idea') : alive
+  }, [notes, alive, ideas, toReview, inTrash, query, searching, view, index, read])
   const current = notes?.find((n) => n.id === noteId)
 
   if (path === 'encre') {
@@ -133,7 +152,7 @@ function Workspace({ store, token, onSignOut }: { store: LocalStore; token: stri
   }
 
   return (
-    <div className="app" data-open={noteId || importing ? 'note' : 'list'}>
+    <div className="app" data-open={noteId || importing || accesses ? 'note' : 'list'}>
       <div className="banners">
         {stale && <p className="banner">Une nouvelle version est prête. <button onClick={() => void updateServiceWorker(true)}>Mettre à jour</button></p>}
         {failure && <p className="banner alert" role="alert">{failure}</p>}
@@ -143,32 +162,35 @@ function Workspace({ store, token, onSignOut }: { store: LocalStore; token: stri
           <h1><a href="#/">Seedmancer</a></h1>
           <button className="primary" onClick={async () => go(`n/${await store.create()}`)}>Nouvelle note</button>
         </header>
-        <input id="filter" type="search" placeholder="Filtrer" aria-label="Filtrer les notes" value={query} onChange={(e) => setQuery(e.target.value)} />
-        {!inTrash && !query && (
+        <input id="filter" type="search" placeholder="Chercher" aria-label="Chercher dans les notes" value={query} onChange={(e) => setQuery(e.target.value)} />
+        {!inTrash && !searching && (
           <div className="views" role="group" aria-label="Classement">
             <button aria-pressed={view === 'folders'} onClick={() => setView('folders')}>Dossiers</button>
             <button aria-pressed={view === 'recent'} onClick={() => setView('recent')}>Récentes</button>
+            {(ideas.length > 0 || view === 'inbox') && <button aria-pressed={view === 'inbox'} onClick={() => setView('inbox')}>Inbox</button>}
+            {(toReview.length > 0 || view === 'review') && <button aria-pressed={view === 'review'} onClick={() => setView('review')}>À relire ({toReview.length})</button>}
           </div>
         )}
-        {view === 'folders' && !inTrash && !query ? <Tree notes={shown} current={noteId} /> : (
+        {view === 'folders' && !inTrash && !searching ? <Tree notes={shown} current={noteId} /> : (
         <ul className="flat">
           {shown.map((n) => (
             <li key={n.id}>
               <a href={`#/n/${n.id}`} aria-current={n.id === noteId ? 'page' : undefined}>
                 <strong>{n.title || 'Sans titre'}</strong>
-                <span>{n.excerpt || 'Note vide'}</span>
+                <span>{n.proposals ? <b>Proposition · </b> : n.meta?.unreviewed ? <b>Non relue · </b> : null}{n.excerpt || 'Note vide'}</span>
                 <time dateTime={n.updatedAt}>{when(n.updatedAt)}</time>
               </a>
             </li>
           ))}
         </ul>
         )}
-        {notes && shown.length === 0 && <p className="empty">{query ? 'Aucune note ne correspond.' : inTrash ? 'La corbeille est vide.' : 'Aucune note pour le moment.'}</p>}
+        {notes && shown.length === 0 && <p className="empty">{searching ? 'Aucune note ne correspond.' : view === 'review' && !inTrash ? 'Tout est relu.' : inTrash ? 'La corbeille est vide.' : 'Aucune note pour le moment.'}</p>}
         <footer>
           <SyncStatus state={sync} pending={pending} onSignOut={onSignOut} />
           <div className="links">
             <a href={inTrash ? '#/' : '#/corbeille'}>{inTrash ? 'Retour aux notes' : 'Corbeille'}</a>
             <a href="#/import">Importer</a>
+            <a href="#/acces">Accès des IA</a>
             <a href="#/encre">Essai du stylet</a>
           </div>
         </footer>
@@ -176,8 +198,10 @@ function Workspace({ store, token, onSignOut }: { store: LocalStore; token: stri
       <main>
         {importing ? (
           <Suspense><ImportView token={token} onDone={() => dispatchEvent(new Event('online'))} /></Suspense>
+        ) : accesses ? (
+          <Suspense><AccessView token={token} spaces={[...new Set(alive.map((n) => n.space))].sort()} /></Suspense>
         ) : noteId && current ? (
-          <Suspense><NoteView key={noteId} store={store} note={current} notes={notes!} /></Suspense>
+          <Suspense><NoteView key={noteId} store={store} note={current} notes={notes!} onSearch={(q) => { setQuery(q); go('') }} /></Suspense>
         ) : (
           notes && <div className="welcome">{noteId ? <p>Cette note n'existe plus sur cet appareil.</p> : <p>Choisissez une note, ou commencez-en une.</p>}</div>
         )}
@@ -185,8 +209,6 @@ function Workspace({ store, token, onSignOut }: { store: LocalStore; token: stri
     </div>
   )
 }
-
-const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
 function SyncStatus({ state, pending, onSignOut }: { state: SyncState; pending: { waiting: number; rejected: number }; onSignOut: () => void }) {
   const { waiting, rejected } = pending
