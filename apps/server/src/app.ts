@@ -56,6 +56,13 @@ export function createApp(store: Store, trilium?: TriliumJob) {
     return c.json<SyncResponse>({ reset: false, generation: store.generation(), results, ...store.pull(cursor) })
   })
 
+  // L'image arrive avant la note qui la cite : une note n'est jamais créée sans son fichier.
+  app.post('/api/files', bodyLimit({ maxSize: 50_000_000 }), async (c) => {
+    const bytes = new Uint8Array(await c.req.arrayBuffer())
+    if (bytes.length === 0) return c.json({ error: 'invalid_request' }, 400)
+    return c.json({ hash: store.putFile(bytes), size: bytes.length }, 201)
+  })
+
   app.get('/api/files/:hash', (c) => {
     const path = store.filePath(c.req.param('hash'))
     if (!path) return c.json({ error: 'not_found' }, 404)

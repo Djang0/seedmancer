@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { BODY, TITLE, plainText, titleOf } from '@seedmancer/core'
+import { BODY, TITLE, addMarker, markerText, moveMarker, plainText, readMarkers, removeMarker, restoreMarkers, titleOf } from '@seedmancer/core'
 import { SCHEMA } from '@seedmancer/core'
 import { createApp } from '../../server/src/app.ts'
 import { Store } from '../../server/src/store.ts'
@@ -271,4 +271,90 @@ test("un appareil d'avant les générations est vidé aussi", async () => {
   await sync(a)
   expect(await a.list()).toEqual([])
   expect(id).toBeTruthy()
+})
+
+/* Cartes */
+
+async function sendImage(bytes = new Uint8Array([1, 2, 3])) {
+  const r = await send('/api/files', { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: bytes })
+  return ((await r.json()) as { hash: string }).hash
+}
+const mapOf = (hash: string) => ({ files: [{ hash, name: 'carte.png', mime: 'image/png', size: 3, role: 'main' as const }], map: { file: hash } })
+async function change(store: LocalStore, id: string, fn: (doc: Y.Doc) => void) {
+  const doc = await store.load(id)
+  const before = Y.encodeStateVector(doc)
+  fn(doc)
+  await store.saveDraft(id, Y.encodeStateAsUpdate(doc, before), doc)
+}
+
+test("carte : deux appareils hors ligne, l'app est fermée de force, aucun marqueur n'est perdu", async () => {
+  const mac = await device()
+  const ipad = await device()
+  const hash = await sendImage()
+  const id = await mac.create('map', 'perso', mapOf(hash))
+  await change(mac, id, (d) => addMarker(d, { id: 'eau', x: 0.2, y: 0.3, title: 'Eauprofonde', text: '' }))
+  await sync(mac)
+  await sync(ipad)
+  expect((await ipad.list())[0]).toMatchObject({ type: 'map', meta: { map: { file: hash } } })
+
+  await change(mac, id, (d) => moveMarker(d, 'eau', 0.25, 2))
+  await change(ipad, id, (d) => {
+    markerText(d, 'eau', 'text')!.insert(0, 'Port')
+    addMarker(d, { id: 'suzail', x: 0.5, y: 0.5, title: 'Suzail', text: '' })
+  })
+  ipad.close()
+  const reopened = await device(ipad.dbName)
+  await sync(mac, async (p, i) => { await send(p, i); throw new TypeError('coupé') })
+  await sync(reopened)
+  await sync(mac)
+  await sync(reopened)
+  for (const d of [mac, reopened]) {
+    expect(readMarkers(await d.load(id))).toEqual([
+      { id: 'eau', x: 0.25, y: 1, title: 'Eauprofonde', text: 'Port' },
+      { id: 'suzail', x: 0.5, y: 0.5, title: 'Suzail', text: '' },
+    ])
+    expect(await d.unsynced()).toEqual({ waiting: 0, rejected: 0 })
+  }
+  expect((await mac.list())[0]?.excerpt).toBe('Eauprofonde Port Suzail')
+})
+
+test("carte : une ancienne version rend les marqueurs retirés et déplacés", async () => {
+  const old = new Y.Doc()
+  addMarker(old, { id: 'a', x: 0.1, y: 0.1, title: 'A', text: 'un' })
+  addMarker(old, { id: 'b', x: 0.2, y: 0.2, title: 'B', text: '' })
+  const doc = new Y.Doc()
+  Y.applyUpdate(doc, Y.encodeStateAsUpdate(old))
+  removeMarker(doc, 'a')
+  moveMarker(doc, 'b', 0.9, 0.9)
+  addMarker(doc, { id: 'c', x: 0, y: 0, title: 'C', text: '' })
+  restoreMarkers(doc, old)
+  expect(readMarkers(doc)).toEqual(readMarkers(old))
+})
+
+test("si le serveur est perdu, l'appareil lui rend la carte avec son image, même si le réseau lâche", async () => {
+  const a = await device()
+  const bytes = new Uint8Array([9, 8, 7])
+  const hash = await sendImage(bytes)
+  const id = await a.create('map', 'perso', mapOf(hash))
+  await sync(a)
+  rmSync(join(dir, 'files'), { recursive: true })
+  server.close()
+  boot('neuve.db')
+  const kept = async (h: string) => (h === hash ? bytes.buffer : null)
+  const cut: Send = (p, i) => (p === '/api/files' ? Promise.reject(new TypeError('coupé')) : send(p, i))
+  expect(await exchange(a, token, cut, kept)).toBe('offline')
+  expect(await exchange(a, token, send, kept)).toBe('idle')
+  expect(await a.unsynced()).toEqual({ waiting: 0, rejected: 0 })
+  expect(server.filePath(hash)).toBeTruthy()
+  const b = await device()
+  await sync(b)
+  expect((await b.list())[0]).toMatchObject({ id, meta: { map: { file: hash } } })
+})
+
+test("envoi d'un fichier : réservé à l'utilisateur, jamais vide", async () => {
+  const post = (key: string, body: Uint8Array<ArrayBuffer>) => send('/api/files', { method: 'POST', headers: { authorization: `Bearer ${key}` }, body })
+  const ai = server.addToken({ kind: 'ai', name: 'Claude' }, 'y'.repeat(40))
+  expect((await post('inconnu', new Uint8Array([1]))).status).toBe(401)
+  expect((await post(ai, new Uint8Array([1]))).status).toBe(403)
+  expect((await post(token, new Uint8Array())).status).toBe(400)
 })

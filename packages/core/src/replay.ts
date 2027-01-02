@@ -1,5 +1,6 @@
 import * as Y from 'yjs'
 import { fromBase64 } from './encoding.ts'
+import { readMarkers } from './markers.ts'
 
 /** Noms des champs partagés d'une note. Les changer rendrait les notes existantes illisibles. */
 export const TITLE = 'title'
@@ -26,7 +27,7 @@ export function titleOf(doc: Y.Doc): string {
   return doc.getText(TITLE).toString().trim()
 }
 
-/** Texte brut du corps, un bloc par ligne. Sert aux extraits et, plus tard, à la recherche. */
+/** Texte brut du corps, puis des marqueurs si la note est une carte, un bloc par ligne. Sert aux extraits et, plus tard, à la recherche. */
 export function plainText(doc: Y.Doc): string {
   const walk = (node: Y.XmlFragment | Y.XmlElement | Y.XmlText): string => {
     if (node instanceof Y.XmlText) {
@@ -36,5 +37,6 @@ export function plainText(doc: Y.Doc): string {
     const inline = node.toArray().every((c) => c instanceof Y.XmlText)
     return children.join(inline ? '' : '\n')
   }
-  return walk(doc.getXmlFragment(BODY)).trim()
+  const markers = readMarkers(doc).flatMap((m) => [m.title, m.text]).filter(Boolean)
+  return [walk(doc.getXmlFragment(BODY)), ...markers].join('\n').trim()
 }

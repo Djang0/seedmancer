@@ -162,11 +162,13 @@ export class LocalStore {
 
   /* Écriture locale */
 
-  async create(type = 'note', space = 'perso'): Promise<string> {
+  /** `set` est inscrit avec la création : une carte n'existe jamais sans son image. */
+  async create(type = 'note', space = 'perso', set?: DocMeta): Promise<string> {
     const docId = crypto.randomUUID()
     await this.#write(async (tx) => {
       const change: ClientChange = { id: crypto.randomUUID(), docId, at: now(), kind: 'create', doc: { type, space } }
       await tx.objectStore('outbox').add({ change, docId, sent: false })
+      if (set) await tx.objectStore('outbox').add({ change: { id: crypto.randomUUID(), docId, at: change.at, kind: 'meta', set }, docId, sent: false })
       await refresh(tx, docId)
     })
     this.#changed([docId])

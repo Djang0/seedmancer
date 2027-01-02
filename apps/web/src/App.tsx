@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import type { LocalStore, Summary } from './local.ts'
-import { keepOnly, useToken } from './files.ts'
+import { keepOnly, sendFile, useToken } from './files.ts'
 import { NoteSession } from './session.ts'
 import { Tree } from './Tree.tsx'
 import { Syncer, type SyncState } from './sync.ts'
@@ -9,6 +9,9 @@ import { Syncer, type SyncState } from './sync.ts'
 const NoteView = lazy(() => import('./NoteView.tsx'))
 const InkView = lazy(() => import('./InkView.tsx'))
 const ImportView = lazy(() => import('./ImportView.tsx'))
+
+/** Formats que tous les navigateurs affichent. Un iPad convertit alors lui-même ses photos HEIC. */
+const PICTURES = 'image/png,image/jpeg,image/webp,image/gif'
 
 const readHash = () => location.hash.replace(/^#\/?/, '')
 export const go = (path: string) => { location.hash = `/${path}` }
@@ -68,6 +71,21 @@ function Workspace({ store, token, onSignOut }: { store: LocalStore; token: stri
   tokenRef.current = token
   useToken(() => tokenRef.current)
   const [view, setView] = useState<'folders' | 'recent'>('folders')
+  const [mapError, setMapError] = useState('')
+  const [sending, setSending] = useState(false)
+  const picker = useRef<HTMLInputElement>(null)
+  async function newMap(file: File) {
+    setMapError('')
+    setSending(true)
+    try {
+      await createImageBitmap(file).then((b) => b.close(), () => { throw new Error("Cette image n'est pas lisible. Essayez un fichier PNG ou JPEG.") })
+      const image = await sendFile(file).catch(() => { throw new Error("L'image n'a pas pu être envoyée au serveur. Vérifiez la connexion, puis réessayez.") })
+      go(`n/${await store.create('map', 'perso', { files: [image], map: { file: image.hash } })}`)
+    } catch (err) {
+      setMapError((err as Error).message)
+    }
+    setSending(false)
+  }
   const registration = useRef<ServiceWorkerRegistration | undefined>(undefined)
   const { needRefresh: [stale], updateServiceWorker } = useRegisterSW({ onRegisteredSW: (_url, r) => { registration.current = r } })
   // Une app installée peut rester ouverte des jours : elle cherche elle-même sa mise à jour.
@@ -166,7 +184,10 @@ function Workspace({ store, token, onSignOut }: { store: LocalStore; token: stri
         {notes && shown.length === 0 && <p className="empty">{query ? 'Aucune note ne correspond.' : inTrash ? 'La corbeille est vide.' : 'Aucune note pour le moment.'}</p>}
         <footer>
           <SyncStatus state={sync} pending={pending} onSignOut={onSignOut} />
+          {mapError && <p role="alert">{mapError}</p>}
+          <input ref={picker} type="file" accept={PICTURES} hidden aria-label="Image de la carte" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void newMap(file) }} />
           <div className="links">
+            <button disabled={sending} onClick={() => picker.current?.click()}>{sending ? 'Envoi en cours' : 'Nouvelle carte'}</button>
             <a href={inTrash ? '#/' : '#/corbeille'}>{inTrash ? 'Retour aux notes' : 'Corbeille'}</a>
             <a href="#/import">Importer</a>
             <a href="#/encre">Essai du stylet</a>

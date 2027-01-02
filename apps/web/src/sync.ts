@@ -1,11 +1,12 @@
 import { SCHEMA, type SyncRequest, type SyncResponse } from '@seedmancer/core'
+import { keptFile } from './files.ts'
 import type { LocalStore } from './local.ts'
 
 export type SyncState = 'idle' | 'syncing' | 'offline' | 'unauthorized' | 'outdated' | 'error'
 export type Send = (path: string, init: RequestInit) => Promise<Response>
 
 /** Un échange complet : envoie tout, reçoit tout. Peut être coupé et relancé à n'importe quel moment. */
-export async function exchange(store: LocalStore, token: string, send: Send = (p, i) => fetch(p, i)): Promise<SyncState> {
+export async function exchange(store: LocalStore, token: string, send: Send = (p, i) => fetch(p, i), kept = keptFile): Promise<SyncState> {
   const deviceId = await store.deviceId()
   let resets = 0
   for (;;) {
@@ -34,12 +35,30 @@ export async function exchange(store: LocalStore, token: string, send: Send = (p
     }
     if (data.reset) {
       if (++resets > 1) return 'error'
+      // Les fichiers d'abord : le serveur refuse une note dont il n'a pas le fichier.
+      if (!(await returnFiles(store, token, send, kept))) return 'offline'
       await store.startOver()
       continue
     }
     await store.receive(data.results, data.changes, data.cursor, data.generation)
     if (!data.more && !rest) return 'idle'
   }
+}
+
+/** Rend au serveur les fichiers que l'appareil a gardés. Faux si le réseau a lâché : tout sera repris au prochain essai. */
+async function returnFiles(store: LocalStore, token: string, send: Send, kept: typeof keptFile): Promise<boolean> {
+  const hashes = new Set((await store.list()).flatMap((n) => (n.meta?.files ?? []).map((f) => f.hash)))
+  for (const hash of hashes) {
+    const body = await kept(hash)
+    if (!body) continue
+    try {
+      const r = await send('/api/files', { method: 'POST', headers: { 'content-type': 'application/octet-stream', authorization: `Bearer ${token}` }, body })
+      if (r.status === 401 || r.status >= 500) return false
+    } catch {
+      return false
+    }
+  }
+  return true
 }
 
 const MAX_WAIT = 4000

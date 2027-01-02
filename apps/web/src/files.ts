@@ -1,3 +1,5 @@
+import type { FileRef } from '@seedmancer/core'
+
 /** Fichiers des notes : demandés au serveur une fois, puis gardés sur l'appareil pour la lecture hors ligne. */
 
 const CACHE = 'seedmancer-fichiers'
@@ -17,6 +19,24 @@ export async function readFile(hash: string): Promise<ArrayBuffer> {
   if (!response.ok) throw new Error(`Fichier indisponible (${response.status})`)
   await cache?.put(path, response.clone()).catch(() => {}) // appareil plein : le fichier reste lisible en ligne
   return response.arrayBuffer()
+}
+
+/** Fichier gardé sur l'appareil, ou null. Ne demande rien au serveur. */
+export async function keptFile(hash: string): Promise<ArrayBuffer | null> {
+  if (typeof caches === 'undefined') return null
+  const kept = await caches.open(CACHE).then((c) => c.match(`/api/files/${hash}`)).catch(() => undefined)
+  return kept ? kept.arrayBuffer() : null
+}
+
+/** Envoie un fichier au serveur et le garde sur l'appareil. Demande une connexion. */
+export async function sendFile(file: File): Promise<FileRef> {
+  const bytes = await file.arrayBuffer()
+  const response = await fetch('/api/files', { method: 'POST', headers: { authorization: `Bearer ${token()}`, 'content-type': 'application/octet-stream' }, body: bytes })
+  if (!response.ok) throw new Error(`Envoi refusé (${response.status})`)
+  const { hash, size } = (await response.json()) as { hash: string; size: number }
+  const cache = await caches.open(CACHE).catch(() => null)
+  await cache?.put(`/api/files/${hash}`, new Response(bytes)).catch(() => {}) // appareil plein : relu en ligne
+  return { hash, size, name: file.name.slice(0, 500) || 'Image', mime: file.type, role: 'main' }
 }
 
 /** Une note effacée ou retirée n'a plus à occuper l'appareil. */
