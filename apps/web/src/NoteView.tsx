@@ -11,6 +11,7 @@ import { imageUrl, openFile, sizeOf } from './files.ts'
 import type { LocalStore, Summary, Version } from './local.ts'
 import { Comparison, Privacy, signature, useProposals } from './Review.tsx'
 import { NoteSession, setText } from './session.ts'
+import { OldMapOffer } from './OldMapOffer.tsx'
 import { arrange } from './Tree.tsx'
 
 const MapView = lazy(() => import('./MapView.tsx'))
@@ -137,7 +138,8 @@ function Note({ store, note, notes, session, onSearch }: Props & { session: Note
           ) : (
             <>
               <Title session={session} readOnly={readOnly} onEnter={() => editor?.commands.focus('start')} />
-              {note.meta?.notice && <p className="notice">{NOTICES[note.meta.notice]}{note.meta.notice === 'search' && isPortableQuery(plainText(session.doc)) && <> <button onClick={() => onSearch(plainText(session.doc))}>Lancer cette recherche</button></>}</p>}
+              {note.meta?.notice && !(mapFile && note.meta.notice === 'script') && <p className="notice">{NOTICES[note.meta.notice]}{note.meta.notice === 'search' && isPortableQuery(plainText(session.doc)) && <> <button onClick={() => onSearch(plainText(session.doc))}>Lancer cette recherche</button></>}</p>}
+              {!readOnly && !mapFile && note.meta?.origin?.type === 'render' && <OldMapOffer store={store} note={note} notes={notes} session={session} />}
               {mapFile && <Suspense><MapView doc={session.doc} file={mapFile} notes={notes} readOnly={readOnly} /></Suspense>}
               <MainFiles files={files.filter((f) => f !== mapFile)} onOpen={show} />
               <EditorContent editor={editor} className="body" />

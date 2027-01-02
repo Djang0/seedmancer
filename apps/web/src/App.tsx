@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import type { LocalStore, Summary } from './local.ts'
-import { keepOnly, sendFile, useToken } from './files.ts'
+import { PICTURES, keepOnly, sendPicture, useToken } from './files.ts'
 import { TextIndex, findNotes } from './search.ts'
 import { NoteSession } from './session.ts'
 import { Tree } from './Tree.tsx'
@@ -12,9 +12,6 @@ const NoteView = lazy(() => import('./NoteView.tsx'))
 const InkView = lazy(() => import('./InkView.tsx'))
 const AccessView = lazy(() => import('./AccessView.tsx'))
 const ImportView = lazy(() => import('./ImportView.tsx'))
-
-/** Formats que tous les navigateurs affichent. Un iPad convertit alors lui-même ses photos HEIC. */
-const PICTURES = 'image/png,image/jpeg,image/webp,image/gif'
 
 const readHash = () => location.hash.replace(/^#\/?/, '')
 export const go = (path: string) => { location.hash = `/${path}` }
@@ -83,8 +80,7 @@ function Workspace({ store, token, onSignOut }: { store: LocalStore; token: stri
     setMapError('')
     setSending(true)
     try {
-      await createImageBitmap(file).then((b) => b.close(), () => { throw new Error("Cette image n'est pas lisible. Essayez un fichier PNG ou JPEG.") })
-      const image = await sendFile(file).catch(() => { throw new Error("L'image n'a pas pu être envoyée au serveur. Vérifiez la connexion, puis réessayez.") })
+      const image = await sendPicture(file)
       go(`n/${await store.create('map', 'perso', { files: [image], map: { file: image.hash } })}`)
     } catch (err) {
       setMapError((err as Error).message)

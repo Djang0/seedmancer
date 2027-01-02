@@ -22,6 +22,13 @@ export function sampleBackup(path) {
   note('liste', 'voyages', 20, 'Liste de départ', '<ul class="todo-list"><li><label class="todo-list__label"><input type="checkbox" disabled="disabled" checked="checked"><span class="todo-list__label__description">Passeport</span></label></li><li><label class="todo-list__label"><input type="checkbox" disabled="disabled"><span class="todo-list__label__description">Chargeur</span></label></li></ul>')
   note('pdf', 'alpes', 10, 'Plan de la ville.pdf', Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Count 0/Kids[]>>endobj trailer<</Root 1 0 R>>'), 'file', 'application/pdf')
   note('croquis', 'root', 20, 'Croquis du chalet', '{"elements":[]}', 'canvas', 'application/json')
+  const plan = '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800"><rect width="1200" height="800" fill="#9cc7e0"/><rect x="300" y="200" width="600" height="400" fill="#b9c98d"/></svg>'
+  note('jdr', 'root', 30, 'Jeu de rôle', '', 'render', '')
+  note('rendu', 'jdr', 10, 'Carte (rendu)', '<div class="carte"></div>', 'code', 'text/html')
+  note('script', 'rendu', 10, 'Carte (script)', "L.imageOverlay('api/images/plan/plan.svg', [[0, 0], [800, 1200]])", 'code', 'application/javascript;env=frontend')
+  note('marqueurs', 'rendu', 20, 'Marqueurs (JSON)', JSON.stringify([{ lat: 600, lng: 300, title: 'Bourg', note: 'Bourg', link: { noteId: 'liste' } }, { lat: 200, lng: 900, title: 'Port', note: 'Quai nord' }]), 'code', 'application/json')
+  note('plan', 'jdr', 20, 'plan.svg', plan, 'image', 'image/svg+xml')
+  db.prepare("INSERT INTO attributes (attributeId, noteId, type, name, value, position) VALUES ('r1', 'jdr', 'relation', 'renderNote', 'rendu', 10)").run()
   blob('b_img1', Buffer.from(svg))
   db.prepare("INSERT INTO attachments (attachmentId, ownerId, role, mime, title, blobId) VALUES ('img1', 'alpes', 'image', 'image/svg+xml', 'crete.svg', 'b_img1'), ('exp', 'croquis', 'image', 'image/svg+xml', 'canvas-export.svg', 'b_img1')").run()
   blob('b_r1', '<p>Idée : une semaine en montagne</p>')
