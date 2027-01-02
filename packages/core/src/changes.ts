@@ -39,6 +39,8 @@ export const docMeta = z.strictObject({
   relations: z.array(z.strictObject({ name: z.string().max(500), to: id })).max(20_000),
   files: z.array(fileRef).max(5000),
   origin: z.strictObject({ app: z.string().max(40), id: z.string().max(200), type: z.string().max(100), mime: z.string().max(200), fingerprint: hash }),
+  /** La note est une carte : cette image, citée aussi dans `files`, porte les marqueurs. */
+  map: z.strictObject({ file: hash }),
   notice: z.enum(['canvas', 'search', 'script', 'unsupported']),
   /** Espace actuel, s'il a changé depuis la création. Une IA ne voit que l'espace de sa clé. */
   space: spaceName,

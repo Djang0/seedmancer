@@ -23,7 +23,7 @@ La v1 remplace Trilium au quotidien, permet d’écrire au stylet et fait vivre 
 | Domaine | v1 | Ensuite |
 | --- | --- | --- |
 | Capture | Texte, lien, photo, mémo vocal transcrit | Extension de navigateur, partage natif iOS et Android |
-| Notes | Texte riche, liens, types, métadonnées, images, pages papier au stylet | Canevas infinis, gestes du Pencil Pro dans l’app native |
+| Notes | Texte riche, cartes à marqueurs, liens, types, métadonnées, images, pages papier au stylet | Canevas infinis, gestes du Pencil Pro dans l’app native |
 | Inbox | Enrichissement, liens, relances, tableau de bord | Journal du matin sur la reMarkable |
 | Historique | Auteurs, comparaison, retour arrière, corbeille | Relecture de l’encre trait par trait |
 | Recherche | Mots exacts et sens, réponses avec sources | Recherche dans l’écriture manuscrite |
@@ -157,7 +157,7 @@ La base contient 489 notes et pèse 438 Mo. Aucune note n’est protégée, ce q
 | Images | 12 | Fichiers |
 | Canevas | 6 | Original et aperçu conservés, modifiables après la v1 |
 | Code | 4 | Blocs de code, jamais exécutés |
-| Autres (book, render, webView) | 3 | Original conservé et signalé |
+| Autres (book, render, webView) | 3 | Original conservé et signalé, jamais exécuté. Une carte se refait avec le type « Carte » |
 | Pièces jointes | 327 | Reliées à leur note, dont 195 images et 132 icônes ou couvertures de liens |
 | Révisions | 437 | Versions antérieures dans l’historique |
 | Notes clonées | 2 | Un document à plusieurs emplacements |

@@ -4,7 +4,7 @@ import type { Node as DocNode } from '@tiptap/pm/model'
 import { updateYFragment, yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap'
 import * as Y from 'yjs'
 import { z } from 'zod'
-import { BODY, TITLE, blocksOf, compareBlocks, replay, titleOf, toBase64, type Author, type ClientChange } from '@seedmancer/core'
+import { BODY, TITLE, blocksOf, compareBlocks, readMarkers, replay, titleOf, toBase64, type Author, type ClientChange } from '@seedmancer/core'
 import { parseMarkdown } from './markdown.ts'
 import type { Found, Store } from './store.ts'
 import { schema } from './trilium/convert.ts'
@@ -110,7 +110,7 @@ export function createMcp(store: Store) {
       description: 'Cherche les notes qui contiennent tous ces mots (début de mot accepté, sans tenir compte des accents). "expression exacte" entre guillemets, #étiquette ou #étiquette=valeur pour filtrer. Peu de résultats : essaie moins de mots ou des synonymes. 10 résultats au plus.',
       inputSchema: z.object({
         query: z.string().min(1).max(500),
-        type: z.enum(['note', 'idea', 'file', 'canvas']).optional(),
+        type: z.enum(['note', 'idea', 'file', 'canvas', 'map']).optional(),
         modified_after: day.optional().describe('Inclus, AAAA-MM-JJ'),
         modified_before: day.optional().describe('Exclu, AAAA-MM-JJ'),
       }),
@@ -122,7 +122,7 @@ export function createMcp(store: Store) {
 
     server.registerTool('outline', {
       title: "Plan d'une note",
-      description: "Titres d'une note avec leurs identifiants de blocs, et la longueur de chaque partie. Sans titres, montre le début de chaque bloc.",
+      description: "Titres d'une note avec leurs identifiants de blocs, et la longueur de chaque partie. Sans titres, montre le début de chaque bloc. Pour une carte, liste aussi ses marqueurs.",
       inputSchema: z.object({ note_id: noteId, offset: z.int().min(0).default(0).describe('Pour lire la suite d\'un long plan') }),
       annotations: reads,
     }, ({ note_id, offset }) => {
@@ -137,7 +137,16 @@ export function createMcp(store: Store) {
         const text = b.text.replace(/\s+/g, ' ')
         return `[${b.id}] ${text.length > 90 ? `${text.slice(0, 90)}…` : text || '(vide)'} (${size} caractères)`
       })
-      const shown = rows.slice(offset, offset + 80)
+      // Sans la note liée : elle peut être hors de portée de cette clé.
+      const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}…` : s)
+      rows.push(...readMarkers(note.doc).map((m) => `Marqueur : ${clip(m.title, 90) || 'sans titre'}${m.text ? `. ${clip(m.text.replace(/\s+/g, ' '), 400)}` : ''}`))
+      const shown: string[] = []
+      for (let size = 0; shown.length < 80 && offset + shown.length < rows.length; ) {
+        const row = rows[offset + shown.length]!
+        size += row.length
+        if (shown.length > 0 && size > PAGE) break
+        shown.push(row)
+      }
       const more = offset + shown.length < rows.length ? [`Suite : outline avec offset=${offset + shown.length}`] : []
       const files = offset === 0 ? (note.meta.files ?? []).filter((f) => f.role === 'main' || f.role === 'attachment').slice(0, 20).map((f) => f.name) : []
       return say([`${titleOf(note.doc) || 'Sans titre'}${flag(note)}`, ...shown, ...more, ...(files.length > 0 ? [`Fichiers joints, non lisibles d'ici : ${files.join(', ')}`] : [])].join('\n'))

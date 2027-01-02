@@ -15,6 +15,7 @@ Notes, idées et base de connaissances, open source et auto-hébergeables.
 - Corbeille et effacement définitif
 - Dossiers, étiquettes, images et fichiers joints
 - Import depuis Trilium, avec les anciennes versions
+- Cartes : une image zoomable et des marqueurs, avec nom, description et note liée
 - Banc d'essai du stylet (`#/encre`)
 
 ## Installer

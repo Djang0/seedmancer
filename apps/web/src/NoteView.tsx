@@ -2,9 +2,9 @@ import Collaboration from '@tiptap/extension-collaboration'
 import { Placeholder } from '@tiptap/extensions'
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react'
 import { yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap'
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import type * as Y from 'yjs'
-import { BODY, isPortableQuery, plainText, titleOf, type FileRef } from '@seedmancer/core'
+import { BODY, isPortableQuery, plainText, restoreMarkers, titleOf, type FileRef } from '@seedmancer/core'
 import { CALLOUTS, FileImage, contentExtensions, type CalloutKind } from '@seedmancer/editor'
 import { go, when } from './App.tsx'
 import { imageUrl, openFile, sizeOf } from './files.ts'
@@ -12,6 +12,8 @@ import type { LocalStore, Summary, Version } from './local.ts'
 import { Comparison, Privacy, signature, useProposals } from './Review.tsx'
 import { NoteSession, setText } from './session.ts'
 import { arrange } from './Tree.tsx'
+
+const MapView = lazy(() => import('./MapView.tsx'))
 
 const ImageView = FileImage.extend({
   addNodeView() {
@@ -63,6 +65,8 @@ function Note({ store, note, notes, session, onSearch }: Props & { session: Note
   useEffect(() => { editor?.setEditable(!readOnly, false) }, [editor, readOnly])
 
   const files = note.meta?.files ?? []
+  const mapFile = files.find((f) => f.hash === note.meta?.map?.file)
+  const picture = mapFile ? undefined : files.find((f) => f.role === 'main' && f.mime.startsWith('image/'))
   const [fileError, setFileError] = useState('')
   const show = (file: FileRef | undefined) => {
     setFileError('')
@@ -85,6 +89,7 @@ function Note({ store, note, notes, session, onSearch }: Props & { session: Note
     session.because(`Retour à la version du ${new Date(version.info.at).toLocaleString('fr', { dateStyle: 'long', timeStyle: 'short' })}`, () => {
       setText(session.title, titleOf(version.doc))
       editor.commands.setContent(old, { emitUpdate: false })
+      restoreMarkers(session.doc, version.doc)
     })
     setVersion(null)
   }
@@ -96,6 +101,7 @@ function Note({ store, note, notes, session, onSearch }: Props & { session: Note
         {editor && !readOnly && <Toolbar editor={editor} />}
         <div className="actions">
           <button aria-pressed={showHistory} onClick={() => { setShowHistory(!showHistory); setVersion(null) }}>Historique</button>
+          {!note.trashed && picture && <button onClick={async () => go(`n/${await store.create('map', note.space, { files: [picture], map: { file: picture.hash }, parents: [{ doc: note.id, position: 0 }], ...(note.meta?.localOnly ? { localOnly: true } : {}) })}`)}>Créer une carte</button>}
           {!note.trashed && <button onClick={async () => { await store.mark(note.id, 'trash'); go('') }}>Mettre à la corbeille</button>}
         </div>
       </header>
@@ -123,16 +129,17 @@ function Note({ store, note, notes, session, onSearch }: Props & { session: Note
         </p>
       )}
       <div className="columns">
-        <div className="sheet" onClick={follow}>
+        <div className={mapFile ? 'sheet wide' : 'sheet'} onClick={follow}>
           {version ? (
-            <Preview key={version.info.id} doc={version.doc} />
+            <Preview key={version.info.id} doc={version.doc} map={mapFile} notes={notes} />
           ) : proposal ? (
             <Comparison session={session} proposal={proposal} />
           ) : (
             <>
               <Title session={session} readOnly={readOnly} onEnter={() => editor?.commands.focus('start')} />
               {note.meta?.notice && <p className="notice">{NOTICES[note.meta.notice]}{note.meta.notice === 'search' && isPortableQuery(plainText(session.doc)) && <> <button onClick={() => onSearch(plainText(session.doc))}>Lancer cette recherche</button></>}</p>}
-              <MainFiles files={files} onOpen={show} />
+              {mapFile && <Suspense><MapView doc={session.doc} file={mapFile} notes={notes} readOnly={readOnly} /></Suspense>}
+              <MainFiles files={files.filter((f) => f !== mapFile)} onOpen={show} />
               <EditorContent editor={editor} className="body" />
               {fileError && <p role="alert">{fileError}</p>}
               <Around note={note} notes={notes} onOpen={show} />
@@ -195,11 +202,12 @@ function Toolbar({ editor }: { editor: Editor }) {
   )
 }
 
-function Preview({ doc }: { doc: Y.Doc }) {
+function Preview({ doc, map, notes }: { doc: Y.Doc; map: FileRef | undefined; notes: Summary[] }) {
   const editor = useEditor({ extensions: extensions(doc), editable: false }, [doc])
   return (
     <>
       <p className="title">{titleOf(doc) || 'Sans titre'}</p>
+      {map && <Suspense><MapView doc={doc} file={map} notes={notes} readOnly /></Suspense>}
       <EditorContent editor={editor} className="body" />
     </>
   )

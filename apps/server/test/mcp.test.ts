@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { START, TITLE, blocksOf, openProposals, plainText, replay, titleOf, toBase64, type ClientChange, type DocMeta } from '@seedmancer/core'
+import { START, TITLE, addMarker, blocksOf, openProposals, plainText, replay, titleOf, toBase64, type ClientChange, type DocMeta } from '@seedmancer/core'
 import { createApp } from '../src/app.ts'
 import { Store } from '../src/store.ts'
 import { updateYFragment } from '@tiptap/y-tiptap'
@@ -295,3 +295,25 @@ test("serveur tué en pleine écriture : tout ce qui était confirmé est là, e
   const all = new Set(store.pull(START).changes.map((c) => c.docId))
   expect(store.search('we-fly', 'note', { limit: 10_000 })).toHaveLength(all.size)
 }, 30_000)
+
+test("carte : Claude trouve et lit les marqueurs, page par page, sans apprendre quelle note leur est liée", async () => {
+  const secret = note('Journal intime', 'secret', 'perso')
+  const id = note('Faerûn')
+  const doc = new Y.Doc()
+  for (let i = 0; i < 40; i++) addMarker(doc, { id: `m${i}`, x: 0, y: 0, title: `Ville ${String(i).padStart(2, '0')}`, text: 'port '.repeat(200), note: secret })
+  store.push([{ ...base(id), kind: 'edit', update: toBase64(Y.encodeStateAsUpdate(doc)) }], ludo, device)
+  const { call } = await claude()
+  expect((await call('search', { query: 'ville 07' })).text).toContain(id)
+  const seen: string[] = []
+  for (let offset: number | undefined = 0; offset !== undefined; ) {
+    const { text } = await call('outline', { note_id: id, offset })
+    expect(text.length).toBeLessThan(8000)
+    expect(text).not.toMatch(/Journal/)
+    expect(text).not.toContain(secret)
+    seen.push(...[...text.matchAll(/^Marqueur : (Ville \d+)\./gm)].map((m) => m[1]!))
+    const next: string | undefined = text.match(/offset=(\d+)/)?.[1]
+    offset = next === undefined ? undefined : Number(next)
+  }
+  expect(seen).toHaveLength(40)
+  expect(new Set(seen).size).toBe(40)
+})

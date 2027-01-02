@@ -240,6 +240,59 @@ test("import Trilium : analyse, import, lecture, et ouvrir une note importée n'
   expect(edits).toBe(0)
 })
 
+test('carte : créer depuis une image, placer, déplacer, annuler, et retrouver ses marqueurs', async ({ page }) => {
+  await signIn(page)
+  const png = await page.evaluate(() => {
+    const c = Object.assign(document.createElement('canvas'), { width: 1200, height: 800 })
+    const g = c.getContext('2d')!
+    g.fillStyle = '#9cc7e0'
+    g.fillRect(0, 0, 1200, 800)
+    g.fillStyle = '#b9c98d'
+    g.fillRect(300, 150, 600, 450)
+    return c.toDataURL('image/png').split(',')[1]!
+  })
+  await page.getByLabel('Image de la carte').setInputFiles({ name: 'faerun.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') })
+  await page.getByLabel('Titre', { exact: true }).fill('Carte de test')
+  const map = page.getByRole('region', { name: 'Carte' })
+  const canvas = map.locator('.map-canvas')
+  await expect(canvas.locator('.leaflet-image-layer')).toBeVisible()
+  const box = (await canvas.boundingBox())!
+
+  await page.mouse.click(box.x + box.width / 2 - 120, box.y + box.height / 2 + 60, { button: 'right' })
+  await page.getByLabel('Nom du marqueur').fill('Eauprofonde')
+  await page.getByLabel('Description').fill('Port de la côte')
+  await map.getByRole('button', { name: 'Fermer' }).click()
+  const pin = canvas.locator('.pin')
+  await expect(pin).toHaveAttribute('title', 'Eauprofonde')
+  if (process.env.CAPTURES) await page.screenshot({ path: `${process.env.CAPTURES}/carte.png` })
+
+  const before = (await pin.boundingBox())!
+  // Le marqueur pointe l'endroit cliqué.
+  expect(Math.abs(before.x + 16 - (box.x + box.width / 2 - 120))).toBeLessThan(3)
+  expect(Math.abs(before.y + 41 - (box.y + box.height / 2 + 60))).toBeLessThan(3)
+  await page.mouse.move(before.x + 16, before.y + 16)
+  await page.mouse.down()
+  await page.mouse.move(before.x + 116, before.y - 34, { steps: 6 })
+  await page.mouse.up()
+  const moved = (await pin.boundingBox())!
+  expect(Math.round(moved.x - before.x)).toBe(100)
+  await synced(page)
+
+  await page.reload()
+  await page.context().setOffline(true)
+  await page.reload()
+  await expect(pin).toHaveAttribute('title', 'Eauprofonde')
+  expect(Math.abs((await pin.boundingBox())!.x - moved.x)).toBeLessThan(3)
+  await pin.click()
+  await expect(page.getByLabel('Description')).toHaveValue('Port de la côte')
+  await map.getByRole('button', { name: 'Retirer' }).click()
+  await expect(pin).toHaveCount(0)
+  await page.getByRole('button', { name: 'Annuler sur la carte' }).click()
+  await expect(pin).toHaveAttribute('title', 'Eauprofonde')
+  await page.context().setOffline(false)
+  await synced(page)
+})
+
 test("critère de l'étape 3 : une clé de projet, une idée, une note à relire et une proposition acceptée", async ({ page, request }) => {
   await signIn(page)
   await page.getByRole('link', { name: 'Accès des IA' }).click()

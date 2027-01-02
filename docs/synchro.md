@@ -21,6 +21,8 @@ Une entrée ne quitte une étape que dans la transaction qui l'inscrit à la sui
 | Note purgée | Contenu effacé du disque, retour impossible | `apps/server/test/store.test.ts` |
 | Remise à zéro voulue | Chaque appareil efface sa copie au lieu de la renvoyer | `apps/web/test/sync.test.ts` |
 | App plus ancienne que le serveur | Aucun échange, les changements attendent la mise à jour | `apps/web/test/sync.test.ts` |
+| Carte modifiée sur deux appareils | Marqueurs fusionnés un par un, textes lettre par lettre | `apps/web/test/sync.test.ts` |
+| Serveur perdu avec ses fichiers | Chaque appareil rend d'abord les fichiers qu'il a gardés, puis les notes | `apps/web/test/sync.test.ts` |
 | Serveur tué en pleine écriture | Tout changement confirmé est là, l'index de recherche lui correspond | `apps/server/test/mcp.test.ts` |
 | Proposition d'IA acceptée, puis coupure | Le texte et la réponse tiennent en un seul changement | `apps/web/test/sync.test.ts` |
 | Import interrompu ou relancé | Une note est importée entière ou pas du tout, sans doublon | `apps/server/test/trilium.test.ts` |
@@ -28,6 +30,12 @@ Une entrée ne quitte une étape que dans la transaction qui l'inscrit à la sui
 ## Fichiers
 
 Les images et pièces jointes ne passent pas par le journal. Elles sont rangées sous leur empreinte SHA-256 dans `data/files`, demandées à la première lecture, puis gardées sur l'appareil. Un fichier est effacé quand la dernière note qui le cite est purgée.
+
+L'image d'une nouvelle carte part vers le serveur avant la création de la note. Créer une carte demande donc une connexion. La modifier, non.
+
+## Cartes
+
+Une carte est une note dont le champ `map` désigne une image de `files`. Ses marqueurs sont dans le même document Yjs que le texte, sous le nom `markers` : ils suivent le même journal et le même historique. Leur position va de 0 à 1 depuis le coin haut gauche de l'image. Une app plus ancienne ne les affiche pas, mais ne les efface pas non plus.
 
 ## Limites connues
 

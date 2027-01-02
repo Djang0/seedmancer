@@ -55,6 +55,8 @@ nav .flat:empty, .tree:has(> ul:empty) { flex: 0; }
 nav footer { padding: 8px 18px max(12px, env(safe-area-inset-bottom)); border-top: 1px solid #ffffff24; font-size: 14px; }
 nav footer a { display: inline-flex; align-items: center; min-height: 44px; color: inherit; }
 .links { display: flex; flex-wrap: wrap; gap: 0 20px; }
+.links button { padding: 0; text-decoration: underline; }
+nav footer [role='alert'] { color: #ffc2cf; }
 .status::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: #7fe0bd; }
 .status[data-state='waiting']::before { background: var(--seed); }
 .status[data-state='bad']::before { border-radius: 2px; background: #ffb3c3; }
@@ -115,6 +117,27 @@ main { display: flex; flex-direction: column; min-height: 0; padding-top: env(sa
 .around .labels { display: flex; flex-wrap: wrap; gap: 4px 18px; overflow-wrap: anywhere; }
 .files button { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; width: 100%; margin: 0 -12px; padding-block: 9px; text-align: left; overflow-wrap: anywhere; }
 .files span { color: var(--soft); font-size: 14px; font-weight: 450; }
+
+.sheet.wide { padding-inline: max(24px, calc(50% - 620px)); }
+.map { margin-top: 16px; }
+.map-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin-bottom: 6px; }
+.map-tools p { color: var(--soft); font-size: 14px; }
+.map-area { position: relative; }
+/* Plus précis que les styles de Leaflet, chargés après ceux-ci. */
+.map .map-canvas { height: min(64vh, 900px); min-height: 320px; border-radius: 12px; background: var(--tint); font: inherit; isolation: isolate; }
+.map .map-canvas .pin { color: #d3214f; cursor: pointer; filter: drop-shadow(0 1px 2px #0008); }
+.map .map-canvas .pin[data-selected='true'] { color: #0e3b32; }
+.map .map-canvas .leaflet-bar a { width: 44px; height: 44px; color: #14211d; line-height: 44px; }
+.marker-card { position: absolute; z-index: 1; top: 12px; right: 12px; display: grid; gap: 10px; width: min(330px, calc(100% - 24px)); max-height: calc(100% - 24px); overflow-y: auto; padding: 14px; border-radius: 12px; background: var(--bg); box-shadow: 0 4px 22px #0005; }
+.marker-card label { display: grid; gap: 4px; font-size: 14px; font-weight: 600; }
+.marker-card input, .marker-card textarea, .marker-card select { width: 100%; min-height: 44px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: inherit; font: inherit; font-size: 16px; font-weight: 450; }
+.marker-card textarea { resize: vertical; }
+.marker-card p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.marker-card a { display: inline-flex; align-items: center; min-height: 44px; color: var(--action); }
+.marker-card .actions { margin: 0; justify-content: flex-end; }
+.marker-list summary { padding: 10px 0; font-weight: 600; cursor: pointer; }
+.marker-list ul { display: flex; flex-wrap: wrap; gap: 4px; padding: 0; list-style: none; }
+.marker-list button { background: var(--tint); }
 
 .import { overflow-y: auto; padding: 30px max(20px, calc(50% - 340px)) 20vh; }
 .import h1 { font-size: 34px; line-height: 1.1; }
