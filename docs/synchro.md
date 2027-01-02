@@ -23,6 +23,8 @@ Une entrée ne quitte une étape que dans la transaction qui l'inscrit à la sui
 | App plus ancienne que le serveur | Aucun échange, les changements attendent la mise à jour | `apps/web/test/sync.test.ts` |
 | Carte modifiée sur deux appareils | Marqueurs fusionnés un par un, textes lettre par lettre | `apps/web/test/sync.test.ts` |
 | Serveur perdu avec ses fichiers | Chaque appareil rend d'abord les fichiers qu'il a gardés, puis les notes | `apps/web/test/sync.test.ts` |
+| Serveur tué en pleine écriture | Tout changement confirmé est là, l'index de recherche lui correspond | `apps/server/test/mcp.test.ts` |
+| Proposition d'IA acceptée, puis coupure | Le texte et la réponse tiennent en un seul changement | `apps/web/test/sync.test.ts` |
 | Import interrompu ou relancé | Une note est importée entière ou pas du tout, sans doublon | `apps/server/test/trilium.test.ts` |
 
 ## Fichiers

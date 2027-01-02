@@ -12,7 +12,7 @@ z.config({ jitless: true })
  * Version du contenu des notes. Le serveur refuse les apps d'une autre version :
  * un éditeur plus ancien effacerait les blocs qu'il ne connaît pas.
  */
-export const SCHEMA = 4
+export const SCHEMA = 5
 
 const id = z.uuid()
 const hash = z.string().regex(/^[0-9a-f]{64}$/)
@@ -27,6 +27,8 @@ export const fileRef = z.strictObject({
 })
 export type FileRef = z.infer<typeof fileRef>
 
+export const spaceName = z.string().trim().min(1).max(80)
+
 /** Informations d'une note hors de son texte. Chaque champ est remplacé en entier par le dernier changement reçu. */
 export const docMeta = z.strictObject({
   /** Emplacements. Une note peut en avoir plusieurs, ou aucun si elle est à la racine. */
@@ -40,6 +42,12 @@ export const docMeta = z.strictObject({
   /** La note est une carte : cette image, citée aussi dans `files`, porte les marqueurs. */
   map: z.strictObject({ file: hash }),
   notice: z.enum(['canvas', 'search', 'script', 'unsupported']),
+  /** Espace actuel, s'il a changé depuis la création. Une IA ne voit que l'espace de sa clé. */
+  space: spaceName,
+  /** « Locale uniquement » : invisible pour toute IA externe, MCP compris. */
+  localOnly: z.boolean(),
+  /** Écrite par une IA et pas encore relue par l'utilisateur. */
+  unreviewed: z.boolean(),
 }).partial()
 export type DocMeta = z.infer<typeof docMeta>
 
@@ -49,10 +57,14 @@ export const clientChange = z.discriminatedUnion('kind', [
   z.strictObject({
     ...base,
     kind: z.literal('create'),
-    doc: z.strictObject({ type: z.string().min(1).max(40), space: z.string().min(1).max(80) }),
+    doc: z.strictObject({ type: z.string().min(1).max(40), space: spaceName }),
   }),
-  /** `update` : mise à jour Yjs encodée en base64. */
-  z.strictObject({ ...base, kind: z.literal('edit'), update: z.base64().max(20_000_000) }),
+  /** `update` : mise à jour Yjs encodée en base64. `proposal` : la proposition d'IA que l'utilisateur accepte ainsi. */
+  z.strictObject({ ...base, kind: z.literal('edit'), update: z.base64().max(20_000_000), proposal: id.optional() }),
+  /** Modification proposée par une IA, sans effet tant qu'un `edit` ne la reprend pas en citant son identifiant. */
+  z.strictObject({ ...base, kind: z.literal('propose'), update: z.base64().max(20_000_000) }),
+  /** Proposition refusée par l'utilisateur. */
+  z.strictObject({ ...base, kind: z.literal('dismiss'), proposal: id }),
   z.strictObject({ ...base, kind: z.literal('meta'), set: docMeta }),
   z.strictObject({ ...base, kind: z.literal('trash') }),
   z.strictObject({ ...base, kind: z.literal('restore') }),
@@ -72,6 +84,18 @@ export type Author =
 
 export type Change = ClientChange & { seq: number; author: Author; deviceId: string; receivedAt: string }
 
+/** Espace d'une note : celui de sa création, sauf si elle a été déplacée. */
+export const spaceOf = (created: { space: string }, meta: DocMeta) => meta.space ?? created.space
+
+/** Propositions d'IA auxquelles l'utilisateur n'a pas encore répondu. */
+export function openProposals<T extends ClientChange>(changes: T[]): (T & { kind: 'propose' })[] {
+  const answered = new Set(changes.flatMap((c) => ((c.kind === 'edit' || c.kind === 'dismiss') && c.proposal ? [c.proposal] : [])))
+  return changes.filter((c): c is T & { kind: 'propose' } => c.kind === 'propose' && !answered.has(c.id))
+}
+
+/** Clé d'accès d'une IA, sans le secret. */
+export type Access = { id: string; project: string; createdAt: string }
+
 /** Position dans le journal. L'identifiant permet de détecter un serveur restauré depuis une sauvegarde. */
 export const cursor = z.strictObject({ seq: z.int().min(0), id: id.nullable() })
 export type Cursor = z.infer<typeof cursor>
@@ -87,7 +111,7 @@ export const syncRequest = z.strictObject({
 })
 export type SyncRequest = { schema: typeof SCHEMA; deviceId: string; generation: string | null; cursor: Cursor; changes: ClientChange[] }
 
-export type RejectReason = 'invalid' | 'unknown_doc' | 'purged' | 'not_trashed'
+export type RejectReason = 'invalid' | 'unknown_doc' | 'purged' | 'not_trashed' | 'forbidden'
 export type PushResult = { id: string; status: 'accepted' | 'duplicate' } | { id: string; status: 'rejected'; reason: RejectReason }
 
 export type SyncResponse =

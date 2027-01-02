@@ -4,11 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { BODY, TITLE, addMarker, markerText, moveMarker, plainText, readMarkers, removeMarker, restoreMarkers, titleOf } from '@seedmancer/core'
+import { BODY, TITLE, addMarker, markerText, moveMarker, plainText, readMarkers, removeMarker, restoreMarkers, titleOf, toBase64 } from '@seedmancer/core'
 import { SCHEMA } from '@seedmancer/core'
 import { createApp } from '../../server/src/app.ts'
 import { Store } from '../../server/src/store.ts'
 import { LocalStore } from '../src/local.ts'
+import { TextIndex, findNotes } from '../src/search.ts'
 import { exchange, type Send } from '../src/sync.ts'
 
 /** Vrai serveur, vraie base SQLite, et un appareil par base IndexedDB. Seul le réseau est simulé. */
@@ -357,4 +358,113 @@ test("envoi d'un fichier : réservé à l'utilisateur, jamais vide", async () =>
   expect((await post('inconnu', new Uint8Array([1]))).status).toBe(401)
   expect((await post(ai, new Uint8Array([1]))).status).toBe(403)
   expect((await post(token, new Uint8Array())).status).toBe(400)
+})
+
+/** Proposition d'une IA : ajoute un paragraphe. */
+async function propose(from: LocalStore, docId: string, text: string) {
+  const doc = await from.load(docId)
+  const before = Y.encodeStateVector(doc)
+  const p = new Y.XmlElement('paragraph')
+  p.insert(0, [new Y.XmlText(text)])
+  doc.getXmlFragment(BODY).push([p])
+  const id = crypto.randomUUID()
+  const r = server.push([{ id, docId, at: new Date().toISOString(), kind: 'propose', update: toBase64(Y.encodeStateAsUpdate(doc, before)), reason: 'Complément' }], { kind: 'ai', name: 'Claude', project: 'we-fly' }, crypto.randomUUID())
+  expect(r[0]?.status).toBe('accepted')
+  return id
+}
+
+test("accepter une proposition : l'app tuée juste après, puis une réponse perdue, ne laissent ni perte ni doublon", async () => {
+  const a = await device()
+  const id = await a.create()
+  await type(a, id, 'de moi')
+  await sync(a)
+  const proposal = await propose(a, id, "de l'IA")
+  await sync(a)
+  expect((await a.list())[0]).toMatchObject({ proposals: 1, trashed: false })
+  expect(await read(a, id)).toEqual(['de moi'])
+
+  await type(a, id, 'frappe non envoyée')
+  await a.answer(id, proposal, true)
+  await a.answer(id, proposal, true) // double appui
+  a.close()
+  const reopened = await device(a.dbName)
+  const expected = ['de moi', "de l'IA", 'frappe non envoyée'].sort()
+  expect(await read(reopened, id)).toEqual(expected)
+  expect(await reopened.proposals(id)).toEqual([])
+
+  const cut: Send = async (p, i) => { await send(p, i); throw new TypeError('réseau coupé') }
+  expect(await sync(reopened, cut)).toBe('offline')
+  expect(await sync(reopened)).toBe('idle')
+  const b = await device()
+  await sync(b)
+  expect(await read(b, id)).toEqual(expected)
+  expect(await b.proposals(id)).toEqual([])
+  const versions = await b.versions(id)
+  expect(versions).toHaveLength(3)
+  expect(versions[0]).toMatchObject({ author: { name: 'Ludo' }, proposedBy: { name: 'Claude', project: 'we-fly' }, reason: 'Complément' })
+})
+
+test('refusée, une proposition disparaît partout sans toucher au texte ; acceptée ailleurs hors ligne, elle est appliquée une seule fois', async () => {
+  const a = await device()
+  const b = await device()
+  const id = await a.create()
+  await type(a, id, 'texte')
+  await sync(a)
+  const first = await propose(a, id, 'non')
+  const second = await propose(a, id, 'oui')
+  await sync(a)
+  await sync(b)
+  await a.answer(id, first, false)
+  await a.answer(id, second, true)
+  await b.answer(id, second, true)
+  for (const d of [a, b, a]) await sync(d)
+  for (const d of [a, b]) {
+    expect(await read(d, id)).toEqual(['oui', 'texte'])
+    expect(await d.proposals(id)).toEqual([])
+    expect(await d.unsynced()).toEqual({ waiting: 0, rejected: 0 })
+  }
+})
+
+test("espace et confidentialité : gardés après une coupure, et rendus à un serveur reparti d'une base vide", async () => {
+  const a = await device()
+  const ids = [await a.create(), await a.create()]
+  for (const id of ids) await type(a, id, 'rafales')
+  await sync(a)
+  await a.describe(ids, { space: 'we-fly' })
+  await a.describe([ids[1]!], { localOnly: true })
+  a.close()
+  const reopened = await device(a.dbName)
+  expect((await reopened.list()).map((n) => n.space)).toEqual(['we-fly', 'we-fly'])
+  await propose(reopened, ids[0]!, 'à garder')
+  await sync(reopened)
+  expect(server.search('we-fly', 'rafales').map((f) => f.id)).toEqual([ids[0]])
+
+  server.close()
+  boot('neuve.db')
+  expect(await sync(reopened)).toBe('idle')
+  expect(server.search('we-fly', 'rafales').map((f) => f.id)).toEqual([ids[0]])
+  expect(server.search('perso', 'rafales')).toEqual([])
+  expect(await reopened.proposals(ids[0]!)).toHaveLength(1)
+  expect(await reopened.unsynced()).toEqual({ waiting: 0, rejected: 0 })
+})
+
+test('recherche sur l\'appareil : tout le texte, même pas encore envoyé, et rien après une purge', async () => {
+  const a = await device()
+  const id = await a.create()
+  await type(a, id, `${'début '.repeat(60)}mot caché à la fin, l'été venu`)
+  const index = new TextIndex(a)
+  a.subscribe((ids) => index.forget(ids))
+  const find = async (q: string) => {
+    const notes = await a.list()
+    await index.fill(notes.map((n) => n.id), () => {})
+    return findNotes(notes, q, index)
+  }
+  expect((await find('CACHE ete'))[0]?.excerpt).toMatch(/^….*mot caché/)
+  expect(await find('"à la fin"')).toHaveLength(1)
+  expect(await find('absent')).toEqual([])
+  await type(a, id, 'ajout')
+  expect(await find('ajout')).toHaveLength(1)
+  await a.mark(id, 'trash')
+  await a.mark(id, 'purge')
+  expect(await find('caché')).toEqual([])
 })

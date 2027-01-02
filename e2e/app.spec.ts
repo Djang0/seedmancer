@@ -292,3 +292,61 @@ test('carte : créer depuis une image, placer, déplacer, annuler, et retrouver 
   await page.context().setOffline(false)
   await synced(page)
 })
+
+test("critère de l'étape 3 : une clé de projet, une idée, une note à relire et une proposition acceptée", async ({ page, request }) => {
+  await signIn(page)
+  await page.getByRole('link', { name: 'Accès des IA' }).click()
+  await page.getByLabel('Espace du projet').fill('we-fly')
+  await page.getByRole('button', { name: 'Créer une clé' }).click()
+  const command = await page.getByRole('region', { name: 'Nouvelle clé' }).locator('pre').textContent()
+  const [, url, key] = command!.match(/^claude mcp add --transport http seedmancer (\S+) --header "Authorization: Bearer (\S+)"$/)!
+  const call = async (name: string, args: object) => {
+    const r = await request.post(url!, { headers: { authorization: `Bearer ${key}`, accept: 'application/json, text/event-stream' }, data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } } })
+    expect(r.status()).toBe(200)
+    const raw = await r.text()
+    return (JSON.parse(raw.match(/^data: (.*)$/m)?.[1] ?? raw) as { result: { content: { text: string }[] } }).result.content[0]!.text
+  }
+
+  await call('add_to_inbox', { title: 'Alerte de rafales', markdown: 'Prévenir avant le décollage.' })
+  const id = (await call('create_note', { title: 'Choix des tuiles', markdown: '## Fournisseur\n\nMapLibre convient.\n\nLe cache reste à étudier, avec un mot rare : zéphyrin.' })).match(/Identifiant : (\S+)/)![1]!
+  await page.getByRole('button', { name: 'À relire (2)' }).click()
+  await expect(page.getByRole('link', { name: /Alerte de rafales/ })).toBeVisible()
+  await open(page, 'Choix des tuiles')
+  await page.getByRole('button', { name: 'Marquer comme relue' }).click()
+  await expect(page.getByRole('button', { name: 'À relire (1)' })).toBeVisible()
+
+  const plan = await call('outline', { note_id: id })
+  const text = await call('read_blocks', { note_id: id, blocks: [plan.match(/^\[(\S+)\] ## Fournisseur/m)![1]] })
+  const block = text.match(/^\[(\S+)\]\nMapLibre/m)![1]
+  await call('propose_edit', { note_id: id, why: 'Version précisée', changes: [{ action: 'replace', block, markdown: 'MapLibre 5 convient.' }] })
+  await page.getByRole('button', { name: 'Comparer' }).click()
+  const diff = page.getByRole('region', { name: 'Comparaison' })
+  await expect(diff.locator('del')).toContainText('MapLibre convient.')
+  await expect(diff.locator('ins')).toContainText('MapLibre 5 convient.')
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/proposition.png` })
+  await page.getByRole('button', { name: 'Accepter' }).click()
+  await expect(body(page)).toContainText('MapLibre 5 convient.')
+  await synced(page)
+  await page.getByRole('button', { name: 'Historique' }).click()
+  await expect(page.getByRole('complementary', { name: 'Historique' })).toContainText('Claude (IA), we-fly, accepté par Moi')
+  await page.getByRole('button', { name: 'Historique' }).click()
+
+  // Recherche dans tout le texte, même hors ligne.
+  await page.context().setOffline(true)
+  await page.getByLabel('Chercher dans les notes').fill('ZEPHYRIN')
+  await expect(page.getByRole('link', { name: /Choix des tuiles/ })).toBeVisible()
+  await page.context().setOffline(false)
+  await page.getByLabel('Chercher dans les notes').fill('')
+
+  await page.getByLabel('Locale uniquement, invisible pour Claude').click()
+  await expect.poll(() => call('search', { query: 'zéphyrin' })).toBe('Aucune note ne correspond.')
+  await expect(page.getByLabel('Locale uniquement, invisible pour Claude')).toBeChecked()
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/note.png` })
+
+  await page.getByRole('link', { name: 'Accès des IA' }).click()
+  await page.getByRole('button', { name: 'Révoquer' }).click()
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/acces.png` })
+  await page.getByRole('button', { name: "Confirmer : couper l'accès" }).click()
+  await expect(page.getByText("Aucune IA n'a accès à vos notes.")).toBeVisible()
+  expect((await request.post(url!, { headers: { authorization: `Bearer ${key}` }, data: {} })).status()).toBe(401)
+})

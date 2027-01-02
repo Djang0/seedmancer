@@ -2,11 +2,13 @@
 
 Notes, idées et base de connaissances, open source et auto-hébergeables.
 
-**État : étape 2 sur 6.** Le socle et l'import Trilium fonctionnent. Gardez Trilium et ses sauvegardes tant que vous n'avez pas vérifié vos notes importées.
+**État : étape 3 sur 6.** Le socle, l'import Trilium, la recherche et l'accès de Claude fonctionnent. Gardez Trilium et ses sauvegardes tant que vous n'avez pas vérifié vos notes importées.
 
 ## Ce qui marche
 
-- Notes avec mise en forme de base, filtre par mots
+- Notes avec mise en forme de base
+- Recherche dans tout le texte, même hors ligne
+- Accès de Claude par MCP : un espace par clé, idées et notes à relire, modifications à valider ([détails](docs/mcp.md))
 - Écriture hors ligne, enregistrée sur l'appareil à mesure de la frappe
 - Synchro entre appareils, avec fusion des modifications simultanées
 - Historique avec auteur, aperçu et retour en arrière
@@ -91,7 +93,7 @@ pnpm build && pnpm exec playwright install chromium && pnpm e2e
 | `packages/ink` | Moteur d'encre, sans dépendance |
 | `apps/server` | Serveur Hono et SQLite |
 | `apps/web` | App React installable |
-| `docs` | Cahier des charges et fonctionnement de la synchro |
+| `docs` | Cahier des charges, synchro et accès des IA |
 
 ## Licence
 

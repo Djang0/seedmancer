@@ -4,11 +4,12 @@ import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/r
 import { yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import type * as Y from 'yjs'
-import { BODY, restoreMarkers, titleOf, type FileRef } from '@seedmancer/core'
+import { BODY, isPortableQuery, plainText, restoreMarkers, titleOf, type FileRef } from '@seedmancer/core'
 import { CALLOUTS, FileImage, contentExtensions, type CalloutKind } from '@seedmancer/editor'
 import { go, when } from './App.tsx'
 import { imageUrl, openFile, sizeOf } from './files.ts'
 import type { LocalStore, Summary, Version } from './local.ts'
+import { Comparison, Privacy, signature, useProposals } from './Review.tsx'
 import { NoteSession, setText } from './session.ts'
 import { arrange } from './Tree.tsx'
 
@@ -33,9 +34,9 @@ const extensions = (doc: Y.Doc) => [
   Placeholder.configure({ placeholder: 'Écrivez ici' }),
 ]
 
-type Props = { store: LocalStore; note: Summary; notes: Summary[] }
+type Props = { store: LocalStore; note: Summary; notes: Summary[]; onSearch: (query: string) => void }
 
-export default function NoteView({ store, note, notes }: Props) {
+export default function NoteView({ store, note, notes, onSearch }: Props) {
   const [session, setSession] = useState<NoteSession | null>(null)
   useEffect(() => {
     let alive = true
@@ -50,13 +51,16 @@ export default function NoteView({ store, note, notes }: Props) {
       opened?.close()
     }
   }, [store, note.id])
-  return session ? <Note store={store} note={note} notes={notes} session={session} /> : null
+  return session ? <Note store={store} note={note} notes={notes} onSearch={onSearch} session={session} /> : null
 }
 
-function Note({ store, note, notes, session }: Props & { session: NoteSession }) {
+function Note({ store, note, notes, session, onSearch }: Props & { session: NoteSession }) {
   const [showHistory, setShowHistory] = useState(false)
   const [version, setVersion] = useState<{ info: Version; doc: Y.Doc } | null>(null)
-  const readOnly = note.trashed || version !== null
+  const proposals = useProposals(store, note.id)
+  const [picked, setPicked] = useState<string | null>(null)
+  const proposal = note.trashed ? undefined : proposals.find((p) => p.id === picked)
+  const readOnly = note.trashed || version !== null || proposal !== undefined
   const editor = useEditor({ extensions: extensions(session.doc), editorProps: { attributes: { 'aria-label': 'Texte de la note', spellcheck: 'true' } } }, [session])
   useEffect(() => { editor?.setEditable(!readOnly, false) }, [editor, readOnly])
 
@@ -97,11 +101,26 @@ function Note({ store, note, notes, session }: Props & { session: NoteSession })
         {editor && !readOnly && <Toolbar editor={editor} />}
         <div className="actions">
           <button aria-pressed={showHistory} onClick={() => { setShowHistory(!showHistory); setVersion(null) }}>Historique</button>
-          {!note.trashed && picture && <button onClick={async () => go(`n/${await store.create('map', note.space, { files: [picture], map: { file: picture.hash }, parents: [{ doc: note.id, position: 0 }] })}`)}>Créer une carte</button>}
+          {!note.trashed && picture && <button onClick={async () => go(`n/${await store.create('map', note.space, { files: [picture], map: { file: picture.hash }, parents: [{ doc: note.id, position: 0 }], ...(note.meta?.localOnly ? { localOnly: true } : {}) })}`)}>Créer une carte</button>}
           {!note.trashed && <button onClick={async () => { await store.mark(note.id, 'trash'); go('') }}>Mettre à la corbeille</button>}
         </div>
       </header>
       {note.trashed && <TrashBar store={store} note={note} />}
+      {!note.trashed && note.meta?.unreviewed && (
+        <p className="banner">Écrite par une IA, pas encore relue. <button onClick={() => void store.describe([note.id], { unreviewed: false })}>Marquer comme relue</button></p>
+      )}
+      {!note.trashed && proposals.map((p) => (
+        <p className="banner" key={p.id}>
+          <span>{signature(p.author)} propose une modification{p.reason && <> : {p.reason}</>}</span>
+          {p.id === picked ? (
+            <>
+              <button onClick={() => { setPicked(null); void store.answer(note.id, p.id, true) }}>Accepter</button>
+              <button onClick={() => { setPicked(null); void store.answer(note.id, p.id, false) }}>Refuser</button>
+              <button onClick={() => setPicked(null)}>Décider plus tard</button>
+            </>
+          ) : <button onClick={() => { setVersion(null); setPicked(p.id) }}>Comparer</button>}
+        </p>
+      ))}
       {version && (
         <p className="banner">
           Version du {when(version.info.at)}, en lecture seule.
@@ -113,19 +132,22 @@ function Note({ store, note, notes, session }: Props & { session: NoteSession })
         <div className={mapFile ? 'sheet wide' : 'sheet'} onClick={follow}>
           {version ? (
             <Preview key={version.info.id} doc={version.doc} map={mapFile} notes={notes} />
+          ) : proposal ? (
+            <Comparison session={session} proposal={proposal} />
           ) : (
             <>
               <Title session={session} readOnly={readOnly} onEnter={() => editor?.commands.focus('start')} />
-              {note.meta?.notice && <p className="notice">{NOTICES[note.meta.notice]}</p>}
+              {note.meta?.notice && <p className="notice">{NOTICES[note.meta.notice]}{note.meta.notice === 'search' && isPortableQuery(plainText(session.doc)) && <> <button onClick={() => onSearch(plainText(session.doc))}>Lancer cette recherche</button></>}</p>}
               {mapFile && <Suspense><MapView doc={session.doc} file={mapFile} notes={notes} readOnly={readOnly} /></Suspense>}
               <MainFiles files={files.filter((f) => f !== mapFile)} onOpen={show} />
               <EditorContent editor={editor} className="body" />
               {fileError && <p role="alert">{fileError}</p>}
               <Around note={note} notes={notes} onOpen={show} />
+              {!note.trashed && <Privacy store={store} note={note} notes={notes} />}
             </>
           )}
         </div>
-        {showHistory && <History store={store} note={note} current={version?.info.id} onPick={async (info) => setVersion({ info, doc: await store.loadVersion(note.id, info.id) })} />}
+        {showHistory && <History store={store} note={note} current={version?.info.id} onPick={async (info) => { const doc = await store.loadVersion(note.id, info.id); setPicked(null); setVersion({ info, doc }) }} />}
       </div>
     </article>
   )
@@ -191,11 +213,10 @@ function Preview({ doc, map, notes }: { doc: Y.Doc; map: FileRef | undefined; no
   )
 }
 
-const authorName = (v: Version) =>
-  v.author === null ? 'Vous, pas encore envoyé'
-  : v.author.kind === 'ai' ? `${v.author.name} (IA)${v.author.project ? `, ${v.author.project}` : ''}`
-  : v.author.kind === 'import' ? `Import ${v.author.name}`
-  : v.author.name
+const authorName = (v: Version) => {
+  const name = v.author === null ? 'Vous, pas encore envoyé' : signature(v.author)
+  return v.proposedBy ? `${signature(v.proposedBy)}, accepté par ${v.author === null ? 'vous, pas encore envoyé' : name}` : name
+}
 
 function History({ store, note, current, onPick }: { store: LocalStore; note: Summary; current: string | undefined; onPick: (v: Version) => void }) {
   const [versions, setVersions] = useState<Version[]>([])
@@ -213,7 +234,7 @@ function History({ store, note, current, onPick }: { store: LocalStore; note: Su
           <li key={v.id}>
             <button aria-pressed={v.id === current} onClick={() => onPick(v)}>
               <time dateTime={v.at}>{new Date(v.at).toLocaleString('fr', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</time>
-              <span data-author={v.author?.kind}>{authorName(v)}</span>
+              <span data-author={v.proposedBy?.kind ?? v.author?.kind}>{authorName(v)}</span>
               {v.reason && <small>{v.reason}</small>}
             </button>
           </li>
@@ -259,7 +280,7 @@ function TrashBar({ store, note }: { store: LocalStore; note: Summary }) {
 
 const NOTICES: Record<NonNullable<NonNullable<Summary['meta']>['notice']>, string> = {
   canvas: 'Canevas importé de Trilium, en lecture seule pour le moment.',
-  search: "Recherche enregistrée dans Trilium. Sa requête est gardée, mais elle ne s'exécute pas encore ici.",
+  search: "Recherche enregistrée dans Trilium. Sa requête est gardée.",
   script: "Page ou script de Trilium. Le contenu est gardé, il n'est jamais exécuté.",
   unsupported: "Ce type de note de Trilium n'est pas encore pris en charge. Le fichier original est joint.",
 }

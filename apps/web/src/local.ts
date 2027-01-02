@@ -1,6 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction } from 'idb'
 import * as Y from 'yjs'
-import { START, fromBase64, plainText, replay, titleOf, toBase64, type Author, type Change, type ClientChange, type Cursor, type DocMeta, type PushResult, type RejectReason } from '@seedmancer/core'
+import { START, fromBase64, openProposals, plainText, replay, spaceOf, titleOf, toBase64, type Author, type Change, type ClientChange, type Cursor, type DocMeta, type PushResult, type RejectReason } from '@seedmancer/core'
 
 /**
  * Copie locale des notes.
@@ -23,7 +23,11 @@ export type Summary = {
   trashed: boolean
   /** Absent des notes enregistrées par la première version de l'app. */
   meta?: DocMeta
+  /** Propositions d'IA en attente d'une réponse. */
+  proposals?: number
 }
+/** `author` est absent tant que le serveur ne l'a pas confirmé. */
+export type Proposal = { id: string; at: string; update: string; author: Author; reason?: string }
 type Draft = { docId: string; update: Uint8Array; at: string; reason?: string }
 type Outgoing = { change: ClientChange; docId: string; sent: boolean; rejected?: RejectReason }
 
@@ -37,7 +41,7 @@ interface Schema extends DBSchema {
 const ALL = ['drafts', 'outbox', 'log', 'docs', 'meta'] as const
 type Tx = IDBPTransaction<Schema, typeof ALL, 'readwrite'>
 
-export type Version = { id: string; at: string; author: Author | null; reason?: string }
+export type Version = { id: string; at: string; author: Author | null; reason?: string; /** IA dont l'utilisateur a accepté la proposition. */ proposedBy?: Author }
 
 /** `elsewhere` : un autre onglet ou le serveur, donc du contenu que l'écran n'a pas encore. */
 export type Listener = (docIds: string[], from: 'here' | 'elsewhere') => void
@@ -147,7 +151,10 @@ export class LocalStore {
       ...out.filter((o) => !confirmed.has(o.change.id)).map((o) => ({ c: o.change, author: null })),
     ]
       .filter(({ c }) => c.kind === 'edit')
-      .map(({ c, author }) => ({ id: c.id, at: c.at, author, ...(c.reason ? { reason: c.reason } : {}) }))
+      .map(({ c, author }) => {
+        const proposedBy = c.kind === 'edit' && c.proposal ? log.find((p) => p.id === c.proposal)?.author : undefined
+        return { id: c.id, at: c.at, author, ...(c.reason ? { reason: c.reason } : {}), ...(proposedBy ? { proposedBy } : {}) }
+      })
       .reverse()
   }
 
@@ -158,6 +165,12 @@ export class LocalStore {
     const end = all.findIndex((c) => c.id === changeId)
     if (end < 0) throw new Error('Version introuvable')
     return replay(all.slice(0, end + 1).flatMap((c) => (c.kind === 'edit' ? [c.update] : [])))
+  }
+
+  /** Propositions d'IA sans réponse, de la plus ancienne à la plus récente. */
+  async proposals(docId: string): Promise<Proposal[]> {
+    const { changes } = await history(this.#db.transaction(ALL, 'readonly') as unknown as Tx, docId)
+    return openProposals(changes as Change[]).map((p) => ({ id: p.id, at: p.at, update: p.update, author: p.author, ...(p.reason ? { reason: p.reason } : {}) }))
   }
 
   /* Écriture locale */
@@ -201,6 +214,43 @@ export class LocalStore {
       await tx.objectStore('outbox').add({ change, docId, sent: false })
       await refresh(tx, docId)
     })
+    this.#changed([docId])
+  }
+
+  /** Change les informations de plusieurs notes, toutes ou aucune. */
+  async describe(docIds: string[], set: DocMeta) {
+    await this.#write(async (tx) => {
+      for (const docId of docIds) {
+        if (!(await tx.objectStore('docs').get(docId))) continue
+        const change: ClientChange = { id: crypto.randomUUID(), docId, at: now(), kind: 'meta', set }
+        await tx.objectStore('outbox').add({ change, docId, sent: false })
+        await refresh(tx, docId)
+      }
+    })
+    this.#changed(docIds)
+  }
+
+  /**
+   * Répond à une proposition d'IA. L'accepter tient en un seul changement, qui contient le texte
+   * et cite la proposition : une coupure ne peut pas laisser l'un sans l'autre.
+   */
+  async answer(docId: string, proposalId: string, accept: boolean) {
+    const done = await this.#write(async (tx) => {
+      // Les frappes déjà faites passent avant, pour garder l'ordre de l'historique.
+      await seal(tx)
+      const proposal = openProposals((await history(tx, docId)).changes).find((p) => p.id === proposalId)
+      if (!proposal) return false
+      const base = { id: crypto.randomUUID(), docId, at: now(), proposal: proposalId }
+      const change: ClientChange = accept
+        ? { ...base, kind: 'edit', update: proposal.update, ...(proposal.reason ? { reason: proposal.reason } : {}) }
+        : { ...base, kind: 'dismiss' }
+      await tx.objectStore('outbox').add({ change, docId, sent: false })
+      await refresh(tx, docId)
+      return true
+    })
+    if (!done) return
+    // « elsewhere » pour que la note ouverte reçoive le texte accepté, « here » pour que l'envoi parte.
+    this.#listeners.forEach((fn) => fn([docId], 'elsewhere'))
     this.#changed([docId])
   }
 
@@ -319,7 +369,7 @@ async function history(tx: Tx, docId: string) {
 async function refresh(tx: Tx, docId: string) {
   const { changes, updates, lastAt } = await history(tx, docId)
   const created = changes.find((c) => c.kind === 'create')
-  const state = changes.findLast((c) => c.kind !== 'edit' && c.kind !== 'meta')?.kind
+  const state = changes.findLast((c) => ['create', 'trash', 'restore', 'purge'].includes(c.kind))?.kind
   const meta = Object.assign({}, ...changes.flatMap((c) => (c.kind === 'meta' ? [c.set] : []))) as DocMeta
   if (!created || created.kind !== 'create' || state === 'purge') {
     await tx.objectStore('docs').delete(docId)
@@ -336,6 +386,8 @@ async function refresh(tx: Tx, docId: string) {
     updatedAt: lastAt && lastAt > edited ? lastAt : edited,
     trashed: state === 'trash',
     meta,
+    space: spaceOf(created.doc, meta),
+    proposals: openProposals(changes).length,
   })
   doc.destroy()
 }
