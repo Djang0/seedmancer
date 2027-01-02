@@ -47,11 +47,13 @@ export function createApp(store: Store, trilium?: TriliumJob) {
     if (raw && raw.schema !== SCHEMA) return c.json({ error: 'outdated' }, 426)
     const body = syncRequest.safeParse(raw)
     if (!body.success) return c.json({ error: 'invalid_request' }, 400)
-    const { deviceId, cursor, changes } = body.data
+    const { deviceId, generation, cursor, changes } = body.data
+
+    if (store.isRetired(generation)) return c.json<SyncResponse>({ wiped: true, generation: store.generation() })
 
     if (!store.knows(cursor)) return c.json<SyncResponse>({ reset: true })
     const results = store.push(changes, c.var.author, deviceId)
-    return c.json<SyncResponse>({ reset: false, results, ...store.pull(cursor) })
+    return c.json<SyncResponse>({ reset: false, generation: store.generation(), results, ...store.pull(cursor) })
   })
 
   app.get('/api/files/:hash', (c) => {

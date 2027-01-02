@@ -58,6 +58,20 @@ Relancer l'import ne crée pas de doublon. Une note modifiée dans Seedmancer n'
 
 Si le dossier apparaît vide, vérifiez que l'utilisateur 1000 a le droit de le lire.
 
+## Tout effacer et recommencer
+
+Ne supprimez pas la base à la main : les appareils croiraient que le serveur a perdu ses données et lui renverraient toutes les notes.
+
+Faites d'abord une sauvegarde (voir plus haut), puis :
+
+```sh
+docker compose stop seedmancer
+docker compose run --rm seedmancer node --disable-warning=ExperimentalWarning main.mjs vider-les-notes
+docker compose up -d
+```
+
+Toutes les notes, leur historique et leurs fichiers sont effacés. Les clés d'accès sont gardées. Chaque appareil se vide à sa prochaine synchro, y compris de ce qu'il n'avait pas encore envoyé.
+
 ## Développer
 
 Node 22.13 ou plus récent, et pnpm.

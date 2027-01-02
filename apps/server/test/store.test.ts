@@ -81,7 +81,7 @@ test('le journal se lit par pages sans trou ni répétition', () => {
 
 test("l'API exige un jeton, et un jeton d'IA ne donne pas accès à la synchro", async () => {
   const app = createApp(store)
-  const call = (token?: string, body: unknown = { schema: SCHEMA, deviceId: device, cursor: START, changes: [] }) =>
+  const call = (token?: string, body: unknown = { schema: SCHEMA, generation: null, deviceId: device, cursor: START, changes: [] }) =>
     app.request('/api/sync', {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
@@ -97,6 +97,6 @@ test("l'API exige un jeton, et un jeton d'IA ne donne pas accès à la synchro",
   // Une app plus ancienne effacerait les blocs qu'elle ne connaît pas : elle ne reçoit rien.
   expect((await call(token, { deviceId: device, cursor: START, changes: [] })).status).toBe(426)
 
-  const unknown = await call(token, { schema: SCHEMA, deviceId: device, cursor: { seq: 42, id: crypto.randomUUID() }, changes: [] })
+  const unknown = await call(token, { schema: SCHEMA, generation: '', deviceId: device, cursor: { seq: 42, id: crypto.randomUUID() }, changes: [] })
   expect((await unknown.json()) as SyncResponse).toEqual({ reset: true })
 })

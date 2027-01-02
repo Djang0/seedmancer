@@ -12,7 +12,7 @@ z.config({ jitless: true })
  * Version du contenu des notes. Le serveur refuse les apps d'une autre version :
  * un éditeur plus ancien effacerait les blocs qu'il ne connaît pas.
  */
-export const SCHEMA = 3
+export const SCHEMA = 4
 
 const id = z.uuid()
 const hash = z.string().regex(/^[0-9a-f]{64}$/)
@@ -78,10 +78,12 @@ export const START: Cursor = { seq: 0, id: null }
 export const syncRequest = z.strictObject({
   schema: z.literal(SCHEMA),
   deviceId: id,
+  /** Génération du journal connue de l'appareil. `null` : il n'a encore jamais échangé. */
+  generation: z.string().max(60).nullable(),
   cursor,
   changes: z.array(z.unknown()).max(500),
 })
-export type SyncRequest = { schema: typeof SCHEMA; deviceId: string; cursor: Cursor; changes: ClientChange[] }
+export type SyncRequest = { schema: typeof SCHEMA; deviceId: string; generation: string | null; cursor: Cursor; changes: ClientChange[] }
 
 export type RejectReason = 'invalid' | 'unknown_doc' | 'purged' | 'not_trashed'
 export type PushResult = { id: string; status: 'accepted' | 'duplicate' } | { id: string; status: 'rejected'; reason: RejectReason }
@@ -89,7 +91,9 @@ export type PushResult = { id: string; status: 'accepted' | 'duplicate' } | { id
 export type SyncResponse =
   /** Le serveur ne reconnaît pas le curseur : l'appareil repart de zéro et renvoie tout. */
   | { reset: true }
-  | { reset: false; results: PushResult[]; changes: Change[]; cursor: Cursor; more: boolean }
+  /** L'utilisateur a vidé Seedmancer : l'appareil efface sa copie au lieu de la renvoyer. */
+  | { wiped: true; generation: string }
+  | { reset: false; generation: string; results: PushResult[]; changes: Change[]; cursor: Cursor; more: boolean }
 
 /* Import */
 

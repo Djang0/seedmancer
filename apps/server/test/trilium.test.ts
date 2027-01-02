@@ -252,3 +252,19 @@ test("l'import se lance par l'API, jamais sur la base active, et les fichiers ex
   expect(await res.text()).toBe('%PDF-1.4 test')
   expect((await app.request('/api/files/..%2fseedmancer.db', { headers })).status).toBe(404)
 })
+
+test("après une remise à zéro, l'import reprend tout, même les notes purgées, et les clés restent valables", async () => {
+  sample().db.close()
+  const token = store.addToken(user)
+  await run()
+  const mark = (kind: 'trash' | 'purge') => ({ id: crypto.randomUUID(), docId: stableId('note', 'vol'), at: new Date().toISOString(), kind })
+  store.push([mark('trash'), mark('purge')], user, crypto.randomUUID())
+  const hash = store.docInfo(stableId('note', 'pdf'))!.meta.files![0]!.hash
+  store.wipe()
+  expect(journal()).toEqual([])
+  expect(store.filePath(hash)).toBeNull()
+  expect(store.authorOf(token)).toEqual(user)
+  expect((await run()).notes).toMatchObject({ created: 6, skipped: 1 })
+  expect(textOf('vol')).toContain('1800 m')
+  expect(store.filePath(hash)).not.toBeNull()
+})

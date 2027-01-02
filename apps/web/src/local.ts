@@ -205,10 +205,13 @@ export class LocalStore {
   /* Échanges avec le serveur */
 
   /** Regroupe les brouillons et renvoie ce qu'il reste à envoyer, avec la position dans le journal. */
-  async outgoing(maxItems = 200, maxChars = 10_000_000): Promise<{ cursor: Cursor; changes: ClientChange[]; rest: boolean }> {
+  async outgoing(maxItems = 200, maxChars = 10_000_000): Promise<{ cursor: Cursor; changes: ClientChange[]; rest: boolean; generation: string | null }> {
     return this.#write(async (tx) => {
       await seal(tx)
-      const cursor = ((await tx.objectStore('meta').get('cursor')) as Cursor | undefined) ?? START
+      const known = (await tx.objectStore('meta').get('cursor')) as Cursor | undefined
+      const cursor = known ?? START
+      // Les appareils d'avant la remise à zéro ont un curseur, mais pas de génération.
+      const generation = ((await tx.objectStore('meta').get('generation')) as string | undefined) ?? (known ? '' : null)
       const waiting = (await tx.objectStore('outbox').getAll()).filter((o) => !o.sent && !o.rejected)
       const changes: ClientChange[] = []
       let size = 0
@@ -218,12 +221,12 @@ export class LocalStore {
         size += length
         changes.push(change)
       }
-      return { cursor, changes, rest: changes.length < waiting.length }
+      return { cursor, changes, rest: changes.length < waiting.length, generation }
     })
   }
 
   /** Inscrit une réponse du serveur : tout ou rien. */
-  async receive(results: PushResult[], changes: Change[], cursor: Cursor) {
+  async receive(results: PushResult[], changes: Change[], cursor: Cursor, generation: string) {
     const touched = await this.#write(async (tx) => {
       const outbox = tx.objectStore('outbox')
       const touched = new Set<string>()
@@ -255,10 +258,23 @@ export class LocalStore {
         touched.add(change.docId)
       }
       await tx.objectStore('meta').put(cursor, 'cursor')
+      await tx.objectStore('meta').put(generation, 'generation')
       for (const docId of touched) await refresh(tx, docId)
       return [...touched]
     })
     this.#changed(touched, 'elsewhere')
+  }
+
+  /** L'utilisateur a vidé Seedmancer : la copie locale disparaît, brouillons compris. La clé d'accès reste. */
+  async wipe(generation: string) {
+    const gone = await this.#write(async (tx) => {
+      const ids = await tx.objectStore('docs').getAllKeys()
+      for (const name of ['drafts', 'outbox', 'log', 'docs'] as const) await tx.objectStore(name).clear()
+      await tx.objectStore('meta').put(START, 'cursor')
+      await tx.objectStore('meta').put(generation, 'generation')
+      return ids
+    })
+    this.#changed(gone, 'elsewhere')
   }
 
   /**

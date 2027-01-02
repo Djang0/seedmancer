@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from 'node:fs'
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, writeSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { clientChange, isValidUpdate, type Author, type Change, type ClientChange, type Cursor, type DocMeta, type PushResult, type RejectReason } from '@seedmancer/core'
@@ -35,6 +35,12 @@ const MIGRATIONS = [
      PRIMARY KEY (doc_id, hash)
    ) STRICT, WITHOUT ROWID;
    CREATE INDEX doc_files_hash ON doc_files (hash);`,
+  // Une génération par remise à zéro. La dernière est l'actuelle, les autres sont périmées.
+  `CREATE TABLE generations (
+     position INTEGER PRIMARY KEY,
+     id TEXT NOT NULL UNIQUE
+   ) STRICT;
+   INSERT INTO generations (position, id) VALUES (1, '');`,
 ]
 
 const PAGE_ITEMS = 500
@@ -129,6 +135,29 @@ export class Store {
       meta: Object.assign({}, ...changes.flatMap((c) => (c.kind === 'meta' ? [c.set] : []))) as DocMeta,
       onlyImported: rows.every((r) => (JSON.parse(r.author) as Author).kind === 'import'),
     }
+  }
+
+  /* Remise à zéro */
+
+  generation(): string {
+    return (this.#db.prepare('SELECT id FROM generations ORDER BY position DESC LIMIT 1').get() as { id: string }).id
+  }
+
+  /** Vrai si l'appareil date d'avant une remise à zéro. Une génération inconnue n'efface jamais rien. */
+  isRetired(generation: string | null): boolean {
+    return generation !== null && generation !== this.generation() && this.#db.prepare('SELECT 1 FROM generations WHERE id = ?').get(generation) !== undefined
+  }
+
+  /** Efface toutes les notes et tous les fichiers, garde les clés d'accès. Les appareils suivront à leur prochaine synchro. */
+  wipe(): number {
+    const { n } = this.#db.prepare('SELECT count(*) AS n FROM docs').get() as { n: number }
+    this.#tx(() => {
+      this.#db.exec('DELETE FROM changes; DELETE FROM docs; DELETE FROM doc_files;')
+      this.#db.prepare('INSERT INTO generations (id) VALUES (?)').run(randomUUID())
+    })
+    for (const name of readdirSync(this.#files)) rmSync(join(this.#files, name), { force: true })
+    this.#db.exec('VACUUM; PRAGMA wal_checkpoint(TRUNCATE)')
+    return n
   }
 
   /* Journal */

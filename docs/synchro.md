@@ -19,6 +19,7 @@ Une entrée ne quitte une étape que dans la transaction qui l'inscrit à la sui
 | Modifications simultanées | Yjs les fusionne | les deux |
 | Serveur remplacé ou restauré | Le curseur n'est plus reconnu, les appareils renvoient tout | `apps/web/test/sync.test.ts` |
 | Note purgée | Contenu effacé du disque, retour impossible | `apps/server/test/store.test.ts` |
+| Remise à zéro voulue | Chaque appareil efface sa copie au lieu de la renvoyer | `apps/web/test/sync.test.ts` |
 | App plus ancienne que le serveur | Aucun échange, les changements attendent la mise à jour | `apps/web/test/sync.test.ts` |
 | Import interrompu ou relancé | Une note est importée entière ou pas du tout, sans doublon | `apps/server/test/trilium.test.ts` |
 

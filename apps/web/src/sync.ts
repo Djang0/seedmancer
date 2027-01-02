@@ -9,8 +9,8 @@ export async function exchange(store: LocalStore, token: string, send: Send = (p
   const deviceId = await store.deviceId()
   let resets = 0
   for (;;) {
-    const { cursor, changes, rest } = await store.outgoing()
-    const body: SyncRequest = { schema: SCHEMA, deviceId, cursor, changes }
+    const { cursor, changes, rest, generation } = await store.outgoing()
+    const body: SyncRequest = { schema: SCHEMA, deviceId, generation, cursor, changes }
     let response: Response
     let data: SyncResponse
     try {
@@ -27,12 +27,17 @@ export async function exchange(store: LocalStore, token: string, send: Send = (p
     } catch {
       return 'offline'
     }
+    if ('wiped' in data) {
+      if (++resets > 1) return 'error'
+      await store.wipe(data.generation)
+      continue
+    }
     if (data.reset) {
       if (++resets > 1) return 'error'
       await store.startOver()
       continue
     }
-    await store.receive(data.results, data.changes, data.cursor)
+    await store.receive(data.results, data.changes, data.cursor, data.generation)
     if (!data.more && !rest) return 'idle'
   }
 }
